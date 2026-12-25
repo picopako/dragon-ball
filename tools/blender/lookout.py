@@ -493,15 +493,15 @@ def kiosks(c):
     b.lathe('white', [(6.2, 0), (6.2, .2), (5.8, .2), (5.8, .4), (0, .4)], 48)
     n = 8
     for i in range(n):
-        a = TAU * (i + .5) / n
+        a = TAU * i / n                              # 与拱券错开半跨
         column(b, 4.7 * math.cos(a), 4.7 * math.sin(a), .4, 2.75, .24)
     ops = [(-1.5 * PI + TAU * (i + 1) / n - TAU / n * .5, PI * 4.95 / n * .84, 3.0, 3.05, 7) for i in range(n)]
     b.round_wall('wall', 4.95, 4.4, 3.0, 6.2, ops, step=1.4)
     rail = PI * 4.7 / n * .82                        # 柱间矮栏杆，朝中轴与背面各留一个口
     for i in range(n):
-        if i in (2, 6):
+        if i in (0, 7, 3, 4):
             continue
-        a = TAU * (i + 1) / n
+        a = TAU * (i + .5) / n
         m = Matrix.Translation((4.55 * math.cos(a), 4.55 * math.sin(a), .4)) @ Matrix.Rotation(a + PI / 2, 4, 'Z')
         b.add('white', [(sx * rail, sy * .16, sz) for sz in (.86, 1.0) for sy in (-1, 1) for sx in (-1, 1)],
               [(0, 1, 5, 4), (3, 2, 6, 7), (4, 5, 7, 6), (1, 0, 2, 3)], local=m)
@@ -512,7 +512,7 @@ def kiosks(c):
     b.lathe('gold', [(5.05, 5.04), (5.05, 5.78)], 48, band=1)
     b.lathe('gold', [(5.05, 5.78), (4.95, 5.8)], 48)
     b.lathe('gold', [(5.5, 6.14), (5.62, 6.16), (5.62, 6.34), (5.5, 6.36)], 48)
-    b.lathe('glass', [(4.4, 6.15), (0, 6.15)][::-1], 32)
+    b.dome('wall', 4.4, 4.9, 1.5, 40, 6, inside=True)
     b.lathe('dome', [(5.6, 6.42), (5.1, 7.1), (4.4, 7.7), (3.6, 8.15), (2.8, 8.4)], 48)
     belvedere(b, 2.8, 8.3, 3.2, 8, ribs=8, tip=.8, seg=32, lucarnes=4)
     proto = b.build(ao=1.2)
@@ -522,7 +522,7 @@ def kiosks(c):
         c.at(x, y, Z_MAIN, a, 1.2)
         c.lathe('COL', [(6.4, 0), (5.8, .4), (0, .4)], 16)
         for i in range(n):
-            t = TAU * (i + .5) / n
+            t = TAU * i / n
             c.cyl('COL', .45, .45, .4, 6, 6, 4.7 * math.cos(t), 4.7 * math.sin(t))
         c.lathe('COL', [(5.6, 5.9), (3, 8.4), (3, 11.5), (0, 15)], 12)
     c.at()

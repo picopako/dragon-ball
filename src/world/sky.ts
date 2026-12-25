@@ -5,7 +5,8 @@ import {
 import { CLOUD_Y, SUN_DIR } from '../core/config';
 import { lerp, smoothstep } from '../core/math';
 
-const HORIZON = new Color('#cfe5f2');
+/** 地平线颜色：天空、云海远端与雾共用，接缝处才看不出边界。 */
+export const HORIZON = new Color(0.60, 0.77, 0.95);
 const DEEP = new Color('#6fa6cf');
 /** 纯白虚空：超过 1，色调映射后才是真正的白。 */
 const WHITE = new Color(2.6, 2.55, 2.42);
@@ -19,7 +20,7 @@ const INDOOR = 2.9;
 
 /** 天空渐变、太阳、环境光照与雾。whiteness=1 时整个天穹化为纯白（精神时间屋）。 */
 export class Sky {
-  readonly sun = new DirectionalLight('#fff4e0', SUN);
+  readonly sun = new DirectionalLight('#ffefd2', SUN);
   private readonly hemi = new HemisphereLight('#dfe8ff', '#fff0dc', AMBIENT);
   private readonly fog = new FogExp2(HORIZON.getHex(), FOG_DENSITY);
   /** 只给金色材质使用；哑光材质不做环境采样。 */
@@ -47,16 +48,15 @@ export class Sky {
           vec3 d = normalize(vDir);
           float h = max(d.y, 0.0);
           // 天顶深蓝 → 中段天蓝 → 地平线暖白
-          vec3 col = mix(uHorizon, vec3(0.085, 0.36, 0.88), smoothstep(-0.03, 0.11, h));
-          col = mix(col, vec3(0.010, 0.120, 0.56), smoothstep(0.07, 0.42, h));
+          vec3 col = mix(uHorizon, vec3(0.13, 0.43, 0.94), smoothstep(0.0, 0.12, h));
+          col = mix(col, vec3(0.012, 0.125, 0.58), smoothstep(0.03, 0.36, h));
           // 高空卷云：沿一个方向拉长的薄丝
           vec2 p = d.xz / (h + 0.22);
           float wisp = texture2D(uNoise, vec2(p.x * 0.16 + p.y * 0.07, p.y * 0.62 - p.x * 0.24)).a * 0.6 + texture2D(uNoise, p * 0.11 + 0.4).a * 0.4;
           col = mix(col, vec3(0.95, 0.98, 1.0), smoothstep(0.54, 0.80, wisp) * 0.6 * smoothstep(0.03, 0.22, h));
           float s = max(dot(d, uSun), 0.0);
-          col += vec3(1.0, 0.82, 0.55) * (0.10 * pow(s, 6.0) + 0.35 * pow(s, 90.0));
+          col += vec3(1.0, 0.86, 0.62) * (0.16 * pow(s, 5.0) + 0.55 * pow(s, 60.0));
           col = mix(col, vec3(1.9, 1.75, 1.45), smoothstep(0.9992, 0.9996, s));
-          col += vec3(0.10, 0.06, 0.0) * exp(-h * 18.0);
           // 烘焙环境光时压低饱和度：阴影应是淡紫灰，不是湛蓝
           col = mix(col, vec3(0.62, 0.62, 0.72) * (0.55 + 0.9 * dot(col, vec3(0.3, 0.55, 0.15))), uSoft);
           gl_FragColor = vec4(mix(col, uPaper, uWhite), 1.0);
@@ -97,10 +97,10 @@ export class Sky {
   }
 
   /** 把阴影范围对准某区域，重绘由 redrawShadow 触发。 */
-  focusShadow(center: Vector3, radius: number) {
+  focusShadow(center: Vector3, radius: number, direction = SUN_DIR) {
     const cam = this.sun.shadow.camera;
     this.sun.target.position.copy(center);
-    this.sun.position.copy(center).addScaledVector(SUN_DIR, 220);
+    this.sun.position.copy(center).addScaledVector(direction, 220);
     cam.left = cam.bottom = -radius;
     cam.right = cam.top = radius;
     cam.near = 20;
@@ -121,10 +121,10 @@ export class Sky {
     const tower = camera.y < CLOUD_Y ? smoothstep(190, 285, camera.y) : 0;
     this.fog.color.copy(inVoid ? WHITE : HORIZON).lerp(DEEP, tower).lerp(WHITE, cloud);
     this.fog.density = inVoid ? 0.006 : lerp(FOG_DENSITY * (1 + 3.2 * tower), 0.045, cloud * cloud);
-    this.hemi.color.set(inVoid ? '#fbfcff' : '#dfe8ff');
+    this.hemi.color.set(inVoid ? '#fff3dc' : '#dfe8ff');
     const ambient = this.ibl ? IBL_AMBIENT : AMBIENT;
     this.hemi.intensity = inVoid ? (this.ibl ? 0.45 : 2.8) : lerp(ambient, ambient + INDOOR - AMBIENT, indoor);
-    this.scene.environmentIntensity = inVoid ? 0.42 : 0.62;
+    this.scene.environmentIntensity = inVoid ? 0.45 : 0.56;
     this.sun.intensity = inVoid ? 3.4 : SUN;
   }
 }

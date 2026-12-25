@@ -183,9 +183,9 @@ def stone(n=1024):
     streak = np.repeat(fbm(n, 24, 5, rng).mean(0, keepdims=True), n, 0)
     streak = step(.5, .62, streak * .5 + noise(n, 48, rng)[:1] * .5) * fbm(n, 5, 4, rng)
     Y2 = (y * 2) % 1
-    X2 = (x * 2 + .5 * np.floor(y * 2)) % 1
+    X2 = (x * 2) % 1
     edge = np.minimum(np.minimum(X2, 1 - X2), np.minimum(Y2, 1 - Y2)) / 2
-    shade = rng.random(4)[(np.floor(y * 2) * 2 + np.floor(x * 2 + .5 * np.floor(y * 2)) % 2).astype(int)]
+    shade = rng.random(4)[(np.floor(y * 2) * 2 + np.floor(x * 2) % 2).astype(int)]
     col = mix(rgb('#ece5d8'), rgb('#fbf8f0'), step(.3, .7, f)) * (.95 + .05 * shade)[..., None]
     col = mix(col, rgb('#c9c2b8'), step(.55, .8, g) * .35)
     col = mix(col, rgb('#9a9088'), vein * .55)

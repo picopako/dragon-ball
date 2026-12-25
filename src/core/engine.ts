@@ -25,7 +25,7 @@ export class Engine {
     this.renderer.shadowMap.type = PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false; // 场景静态，只在切换区域时重绘阴影
     this.perf = new Perf(this.renderer);
-    this.post = quality.now.post ? new Post(this.renderer, 4) : null;
+    this.post = quality.now.post ? new Post(this.renderer, quality.now) : null;
     const shrink = (k: number) => () => { quality.now.dpr = Math.max(0.6, Math.min(devicePixelRatio, quality.now.dpr) * k); this.resize(); };
     this.governor = new Governor([shrink(0.85), () => quality.thin(), shrink(0.85), () => quality.thin(), shrink(0.8)]);
     this.resize();

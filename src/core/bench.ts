@@ -19,7 +19,7 @@ const VIEWS: readonly [name: string, x: number, y: number, z: number, yaw: numbe
 const WARM = 30;
 const SAMPLES = 60;
 /** 所有机位轮流测多轮：后台负载只会让某几轮变慢，不会让结果变快。 */
-const PASSES = 4;
+const PASSES = +(new URLSearchParams(location.search).get('passes') ?? 4);
 
 export interface BenchResult {
   view: string;
@@ -32,7 +32,9 @@ export interface BenchResult {
  * ?bench&stereo 用左右并排的双相机模拟双眼，draw call 与三角面按双眼合计。
  */
 export class Bench {
-  readonly results: BenchResult[] = VIEWS.map(([view]) => ({ view, passes: [] }));
+  /** ?views=0,4,7 只测部分机位，用于快速归因。 */
+  private readonly views = (new URLSearchParams(location.search).get('views')?.split(',').map((i) => VIEWS[+i])) ?? VIEWS;
+  readonly results: BenchResult[] = this.views.map(([view]) => ({ view, passes: [] }));
   done = false;
   private index = 0;
   private frame = 0;
@@ -49,7 +51,7 @@ export class Bench {
   before() {
     if (this.done) return;
     const { nimbus } = this.game;
-    const [, x, y, z, yaw, pitch] = VIEWS[this.index % VIEWS.length];
+    const [, x, y, z, yaw, pitch] = this.views[this.index % this.views.length];
     nimbus.position.set(x, y, z);
     nimbus.velocity.set(0, 0, 0);
     nimbus.yaw = yaw + Math.sin(this.frame * 0.05) * 0.6;
@@ -61,9 +63,9 @@ export class Bench {
     this.frame++;
     if (this.frame === WARM) this.engine.perf.reset();
     if (this.frame === WARM + SAMPLES && !this.done) {
-      this.results[this.index % VIEWS.length].passes.push(this.engine.perf.report());
+      this.results[this.index % this.views.length].passes.push(this.engine.perf.report());
       this.frame = 0;
-      this.done = ++this.index === VIEWS.length * PASSES;
+      this.done = ++this.index === this.views.length * PASSES;
     }
     return this.pair ? this.drawPair : undefined;
   }

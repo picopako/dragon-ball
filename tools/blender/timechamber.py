@@ -62,19 +62,42 @@ def quarters(b, c):
     belvedere(b, 5.2, h + 2.5, 3.2, 12, 'white', rise=.9, ribs=8, tip=1.1, seg=48, lucarnes=4)
     for i in range(4):
         a = PI / 4 + PI / 2 * i
-        b.lathe('white', [(1.7, h + .2), (1.7, h + 1.2), (1.5, h + 1.6)], 20, local=Matrix.Translation((6.3 * math.cos(a), 6.3 * math.sin(a), 0)))
-        belvedere(b, 1.35, h + 1.5, 1.8, 6, 'white', ribs=0, tip=.5, seg=20, lucarnes=0, x=6.3 * math.cos(a), y=6.3 * math.sin(a))
+        b.lathe('white', [(1.7, h + 1.95), (1.7, h + 2.3), (1.5, h + 2.6)], 20, local=Matrix.Translation((6.3 * math.cos(a), 6.3 * math.sin(a), 0)))
+        belvedere(b, 1.35, h + 2.5, 1.8, 6, 'white', ribs=0, tip=.5, seg=20, lucarnes=0, x=6.3 * math.cos(a), y=6.3 * math.sin(a))
     for i in range(3):
         a = FRONT + (i - 1) * .72
         b.ball('blue', ((r + .05) * math.cos(a), (r + .05) * math.sin(a), 5.35), (.32, .32, .32), 12, 8)
-    # 两翼小圆亭
+    # 两翼：蓝色筒拱顶、小圆窗（概念图 05）
     for s in (-1, 1):
-        m = Matrix.Translation((s * 9.6, .8, 0))
-        b.lathe('white', [(2.2, -.36), (2.2, 3.6), (2.5, 3.75), (2.5, 4), (2.15, 4)], 32, local=m)
-        b.lathe('cobalt', [(2.15 * math.cos(t), 4 + 2.1 * math.sin(t)) for t in (PI / 2 * k / 10 for k in range(10))]
-                + [(0, 6.1)], 32, local=m)
-        b.lathe('gold', [(.25, 6.05), (.15, 6.4), (0, 7.2)], 12, local=m)
-        c.cyl('COL', 2.3, 2.2, -.36, 5, 12, s * 9.6, .8)
+        x0, x1 = s * 7.95, s * 15.5
+        cx, ln = (x0 + x1) / 2, abs(x1 - x0)
+        b.box('white', cx, 4, -.36, ln, 5, 4.4)
+        b.box('gold', cx, 4, 3.86, ln + .2, 5.24, .14)
+        b.box('blue', cx, 4, 3.5, ln + .06, 5.08, .36)
+        v, f, uv = [], [], []
+        for k in range(13):
+            t = PI * k / 12
+            for x in (min(x0, x1) - .1, max(x0, x1) + .1):
+                v.append((x, 4 - 2.7 * math.cos(t), 4 + 1.9 * math.sin(t)))
+        for k in range(12):
+            f.append((2 * k, 2 * k + 1, 2 * k + 3, 2 * k + 2))
+            uv.append([(0, k * .3), (ln / 2, k * .3), (ln / 2, (k + 1) * .3), (0, (k + 1) * .3)])
+        b.add('cobalt', v, f, uvs=uv)
+        end = [v[2 * k + (1 if s > 0 else 0)] for k in range(13)]
+        b.add('white', end if s > 0 else end[::-1], [tuple(range(13))])
+        for k in range(3):
+            wx = cx + (k - 1) * 2.3
+            b.box('glass', wx, 1.48, 1.2, .8, .1, 1.3)
+            b.ball('glass', (wx, 1.5, 2.5), (.4, .07, .4), 12, 6)
+            b.tube('gold', [(wx - .46, 1.44, 1.15), (wx - .46, 1.44, 2.5)] + [(wx - .46 * math.cos(PI * q / 8), 1.44, 2.5 + .46 * math.sin(PI * q / 8)) for q in range(1, 8)]
+                   + [(wx + .46, 1.44, 2.5), (wx + .46, 1.44, 1.15), (wx - .46, 1.44, 1.15)], .06, 5)
+        c.box('COL', cx, 4, -.36, ln, 5, 6)
+    # 正门山花
+    b.add('gold', [(-3, -8.55, 5.9), (3, -8.55, 5.9), (2.2, -8.55, 7.1), (0, -8.55, 8.3), (-2.2, -8.55, 7.1)], [(0, 1, 2, 3, 4)], uvs=[[(0, .55), (1, .55), (.86, .78), (.5, .98), (.14, .78)]])
+    b.tube('gold', [(-3.1, -8.5, 5.85), (-2.3, -8.5, 7.15), (0, -8.5, 8.45), (2.3, -8.5, 7.15), (3.1, -8.5, 5.85), (-3.1, -8.5, 5.85)], .14, 6)
+    b.add('white', [(-3, -8.5, 5.9), (-2.2, -8.5, 7.1), (0, -8.5, 8.3), (2.2, -8.5, 7.1), (3, -8.5, 5.9), (-3, -5, 5.9), (-2.2, -5, 7.1), (0, -5, 8.3), (2.2, -5, 7.1), (3, -5, 5.9)],
+          [(0, 1, 6, 5), (1, 2, 7, 6), (2, 3, 8, 7), (3, 4, 9, 8)])
+    b.ball('gold', (0, -8.5, 8.8), .3, 12, 8)
     # 寝具
     for y in (.6, 3.0):
         b.box('white', -5.2, y, 0, 2.7, 1.6, .4)

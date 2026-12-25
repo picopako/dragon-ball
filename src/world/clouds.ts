@@ -5,6 +5,7 @@ import {
 import { CLOUD_HALF, CLOUD_Y, LOOKOUT_Y, SUN_DIR } from '../core/config';
 import { seeded, smoothstep } from '../core/math';
 import type { Tier } from '../core/quality';
+import { HORIZON } from './sky';
 import type { CloudMaps } from './textures';
 
 /** 云海底面高度；贴图高度加上去后云顶约在 530 m，贴着神殿碗底。 */
@@ -15,7 +16,7 @@ const PALETTE = /* glsl */ `
   const vec3 SHADE = vec3(0.40, 0.345, 0.38);
   const vec3 WARM = vec3(0.92, 0.68, 0.40);
   const vec3 LIGHT = vec3(1.75, 1.52, 1.12);
-  const vec3 HAZE = vec3(0.80, 0.86, 0.94);
+  const vec3 HAZE = vec3(${HORIZON.toArray().map((v) => v.toFixed(3)).join(', ')}); // 与天空地平线同色
   vec3 cloudColor(float light, float warmth) {
     vec3 low = mix(SHADE, WARM, warmth);
     return mix(mix(low, WARM * 1.12, smoothstep(0.0, 0.45, light) * 0.75), LIGHT, smoothstep(0.18, 0.95, light));
@@ -129,7 +130,7 @@ export class Clouds {
           vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
           float near = textureLod(uSea, (w.xz + drift) / 560.0, lod).r;
           float wide = textureLod(uSea, (w.xz + drift) / 3100.0 + 0.37, 5.0).r;
-          w.y += near * 58.0 * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0;
+          w.y += near * 64.0 * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0;
           // 镜头附近压低云面，贴着云飞时不会钻进网格里
           w.y = min(w.y, uHead.y - 9.0 + dist * 0.16);
           vPos = w.xyz;
@@ -144,23 +145,24 @@ export class Clouds {
         void main() {
           vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
           vec2 p = vPos.xz + drift;
-          vec4 near = texture2D(uSea, p / 560.0, 1.8); // 往模糊的一级偏，云面才不会像岩石
+          vec4 near = texture2D(uSea, p / 560.0, 2.3); // 往模糊的一级偏，云面才不会像岩石
           vec4 wide = textureLod(uSea, p / 3100.0 + 0.37, 5.0);
           vec3 view = vPos - uHead;
           float dist = length(view);
           view /= max(dist, 1.0);
           float light = near.g * mix(0.75, 1.25, wide.g);
           float open = near.b;
-          light = light * 0.62 + open * 0.42;
+          light = light * 0.56 + open * 0.42 + 0.10;
           // 神殿投在云上的影子
           vec2 fall = (vPos.xz + uSun.xz / uSun.y * (${LOOKOUT_Y.toFixed(1)} - vPos.y)) / 66.0;
           light *= mix(0.42, 1.0, smoothstep(0.72, 1.25, length(fall)));
-          vec3 col = cloudColor(light, 0.25 + 0.5 * wide.r) * mix(0.66, 1.0, smoothstep(0.1, 0.6, open));
+          vec3 col = cloudColor(light, 0.25 + 0.5 * wide.r) * mix(0.84, 1.0, smoothstep(0.1, 0.6, open));
+          col *= vec3(1.06, 0.99, 0.84); // 午后暖光（概念图 03 的奶油金）
           // 逆光看去，薄的云顶透出金边
           float back = pow(max(dot(view, normalize(uSun * vec3(1.0, 0.35, 1.0))), 0.0), 3.0);
           col += vec3(0.95, 0.66, 0.34) * back * smoothstep(0.45, 0.85, near.r) * (1.0 - near.g) * 0.5;
-          col = mix(col, vec3(1.02, 0.95, 0.84), smoothstep(700.0, 3000.0, dist) * 0.55);
-          col = mix(col, HAZE, smoothstep(2400.0, 4900.0, dist) * 0.75);
+          col = mix(col, vec3(1.02, 0.95, 0.84), smoothstep(500.0, 2400.0, dist) * 0.6);
+          col = mix(col, HAZE, smoothstep(1700.0, 4700.0, dist));
           col = mix(col, vec3(1.15, 1.13, 1.08), uWhite * smoothstep(0.0, 70.0, dist));
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
@@ -228,10 +230,11 @@ export class Clouds {
           // 积云的暗面映着天光，偏淡蓝紫；受光面是奶油白（概念图 02）
           vec3 col = mix(uWarm > 0.5 ? vec3(0.62, 0.50, 0.50) : vec3(0.44, 0.50, 0.68), vec3(1.0, 0.80, 0.56), smoothstep(0.0, 0.5, light));
           col = mix(col, LIGHT, smoothstep(0.3, 0.95, light));
-          // 逆光时边缘最薄处透亮
-          float back = pow(max(-vSun.z, 0.0), 2.0);
-          col += vec3(1.25, 0.98, 0.66) * back * (1.0 - smoothstep(0.25, 0.95, a.a)) * 0.7;
-          col = mix(col, HAZE * 1.08, smoothstep(900.0, 4200.0, dist) * 0.62);
+          if (uWarm > 0.5) col *= vec3(1.05, 0.99, 0.86);
+          // 光穿过薄处：逆光时整圈透亮，侧光时朝阳一侧的边缘也泛出暖色
+          float back = pow(max(-vSun.z, 0.0), 1.5) + 0.35 * side * k.x;
+          col += vec3(1.25, 0.98, 0.66) * back * (1.0 - smoothstep(0.25, 0.95, a.a)) * 0.75;
+          col = mix(col, HAZE * 1.12, smoothstep(900.0, 4200.0, dist) * 0.7);
           gl_FragColor = vec4(col, alpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -245,7 +248,7 @@ export class Clouds {
     return Array.from({ length: count }, (_, i): Puff => {
       const kind = i % 6, a = i * 2.39996 + rnd() * 0.9;
       const u = i / count, out = 95 + 2100 * u ** 1.5 + rnd() * 60;
-      const [d, size, y, alpha] = kind === 0 ? [2000 + rnd() * 2100, 280 + rnd() * 420, SEA_BASE + 84, 1]
+      const [d, size, y, alpha] = kind === 0 ? [2000 + rnd() * 2100, 200 + rnd() * 330, SEA_BASE + 84, 1]
         : kind === 1 && u < 0.5 ? [84 + rnd() * 60, 40 + rnd() * 34, 508 + rnd() * 30, 0.85]
           : [out, 66 + out * 0.13 + rnd() * 60, SEA_BASE + 58 + rnd() * 34, 1];
       return { x: Math.cos(a) * d, y, z: Math.sin(a) * d, size, cell: Math.floor(rnd() * 16), alpha, high: 0 };

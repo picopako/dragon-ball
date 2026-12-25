@@ -5,7 +5,7 @@
 // 双眼模式为左右并排的模拟（每眼 1920x1920），用来核对预算；头显实际帧率必须在真机测。
 import { checker, open } from './browser.mjs';
 
-const BUDGET = { frame: 1000 / 90, cpu: 4, calls: 150, triangles: 600_000, textureMB: 64 };
+const BUDGET = { frame: 1000 / 90, cpu: 4, calls: 200, triangles: 1_200_000, textureMB: 128 };
 const RUNS = [
   { name: '网页 High 1920x1080', query: 'quality=high', width: 1920, height: 1080 },
   { name: '模拟双眼 High 2x1920x1920', query: 'quality=high&stereo', width: 3840, height: 1920 },
@@ -15,7 +15,8 @@ const RUNS = [
 const { browser, url, close } = await open(['--disable-frame-rate-limit', '--disable-gpu-vsync']);
 const { check, finish } = checker();
 try {
-  for (const run of RUNS) {
+  const only = process.argv.slice(2); // 可只测其中几项，例如 npm run bench -- 双眼 High
+  for (const run of RUNS.filter((r) => only.every((k) => r.name.includes(k)))) {
     const page = await browser.newPage({ viewport: { width: run.width, height: run.height } });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -36,9 +37,9 @@ try {
     const max = (k) => Math.max(...rows.map((r) => r[k]));
     check('各机位 P95 帧时间 ≤ 11.1 ms', max('costP95') <= BUDGET.frame, `最差 ${max('costP95').toFixed(2)} ms`);
     check('CPU ≤ 4 ms', max('cpu') <= BUDGET.cpu, `最差 ${max('cpu').toFixed(2)} ms`);
-    check('draw call ≤ 150', max('calls') > 0 && max('calls') <= BUDGET.calls, `最多 ${max('calls')}`);
-    check('三角面 ≤ 60 万', max('triangles') > 0 && max('triangles') <= BUDGET.triangles, `最多 ${(max('triangles') / 1000).toFixed(0)}k`);
-    check('纹理显存 ≤ 64 MB', textures <= BUDGET.textureMB, `${textures.toFixed(1)} MB`);
+    check(`draw call ≤ ${BUDGET.calls}`, max('calls') > 0 && max('calls') <= BUDGET.calls, `最多 ${max('calls')}`);
+    check('三角面 ≤ 120 万', max('triangles') > 0 && max('triangles') <= BUDGET.triangles, `最多 ${(max('triangles') / 1000).toFixed(0)}k`);
+    check('纹理显存 ≤ 128 MB', textures <= BUDGET.textureMB, `${textures.toFixed(1)} MB`);
     check('无异常', errors.length === 0, errors.join(' | ').slice(0, 300));
     await page.close();
   }

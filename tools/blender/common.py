@@ -337,13 +337,17 @@ class Builder:
         us = sorted(us)
         us = [u for i, u in enumerate(us) if i == 0 or u - us[i - 1] > 1e-4]
 
-        def quad(a, b, c, d):
-            self.add(mat, [a, b, c, d], [(0, 1, 2, 3)])
+        size = SIZE.get(TARGET.get(mat, mat))
+
+        def quad(a, b, c, d, ends=None):
+            # 贴图沿墙长连续展开；逐面投影会在弧墙上一格一格地错开
+            uv = [[(ends[k] / size, p[2] / size) for k, p in enumerate((a, b, c, d))]] if size and ends else None
+            self.add(mat, [a, b, c, d], [(0, 1, 2, 3)], uvs=uv)
 
         def slab(ua, ub, lo_a, lo_b, hi):
             p = lambda u, k, z: (*fmap(u, k), z)
-            quad(p(ua, 0, lo_a), p(ub, 0, lo_b), p(ub, 0, hi), p(ua, 0, hi))
-            quad(p(ub, 1, lo_b), p(ua, 1, lo_a), p(ua, 1, hi), p(ub, 1, hi))
+            quad(p(ua, 0, lo_a), p(ub, 0, lo_b), p(ub, 0, hi), p(ua, 0, hi), (ua, ub, ub, ua))
+            quad(p(ub, 1, lo_b), p(ua, 1, lo_a), p(ua, 1, hi), p(ub, 1, hi), (ub, ua, ua, ub))
             quad(p(ua, 0, hi), p(ub, 0, hi), p(ub, 1, hi), p(ua, 1, hi))
             quad(p(ub, 0, lo_b), p(ua, 0, lo_a), p(ua, 1, lo_a), p(ub, 1, lo_b))
 

@@ -18,6 +18,10 @@ export interface Tier {
   surface: 0 | 1 | 2;
   /** 单 pass 后处理（泛光、墨线、色调映射、暗角）。 */
   post: boolean;
+  /** 后处理的三个成本项：多重采样数、泛光（mipmap 生成 + 采样）、墨线（深度解析 + 采样）。 */
+  samples: number;
+  bloom: boolean;
+  ink: boolean;
   anisotropy: number;
   /** 积云面片数量，相对 High 档的比例。 */
   puffs: number;
@@ -26,9 +30,9 @@ export interface Tier {
 }
 
 export const TIERS: Record<TierName, Tier> = {
-  low: { label: 'Low', scale: 0.81, foveation: 0.8, msaa: false, dpr: 1, shadow: 0, surface: 0, post: false, anisotropy: 2, puffs: 0.3, reach: 0.6 },
-  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, surface: 1, post: false, anisotropy: 4, puffs: 0.6, reach: 0.8 },
-  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, surface: 2, post: true, anisotropy: 8, puffs: 1, reach: 1 },
+  low: { label: 'Low', scale: 0.81, foveation: 0.8, msaa: false, dpr: 1, shadow: 0, surface: 0, post: false, samples: 0, bloom: false, ink: false, anisotropy: 2, puffs: 0.3, reach: 0.6 },
+  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, surface: 1, post: false, samples: 0, bloom: false, ink: false, anisotropy: 4, puffs: 0.6, reach: 0.8 },
+  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, surface: 2, post: true, samples: 2, bloom: true, ink: true, anisotropy: 8, puffs: 1, reach: 1 },
 };
 
 /** 双眼合计的帧预算；统计面板与 benchmark 都以此判定是否达标。 */
@@ -76,6 +80,11 @@ export class Quality {
     this.mode = [asked, saved].find((v): v is TierName | 'auto' => v === 'auto' || (!!v && v in TIERS)) ?? 'auto';
     this.tier = this.mode === 'auto' ? detectTier(navigator.userAgent, mobile, mobile ? probeGpu() : '') : this.mode;
     this.now = { ...TIERS[this.tier] };
+    // 性能归因用：?tweak=post:0,surface:1 单独改动某几项参数
+    for (const pair of new URLSearchParams(location.search).get('tweak')?.split(',') ?? []) {
+      const [key, value] = pair.split(':') as [keyof Tier, string];
+      if (key in this.now) Object.assign(this.now, { [key]: typeof this.now[key] === 'boolean' ? value === '1' : Number(value) });
+    }
   }
 
   /** 保存选择；MSAA 等需重建上下文，由调用方刷新页面。 */

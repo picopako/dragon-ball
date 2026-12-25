@@ -8,6 +8,7 @@ import { Actor } from './actor';
 import { buildStage, type Anchor, type Materials, type ModelName, type Stage } from './assets';
 import { Clouds } from './clouds';
 import type { Sky } from './sky';
+import { lightSpill } from './spill';
 import type { CloudMaps } from './textures';
 
 export type Region = 'ground' | 'tower' | 'lookout' | 'void';
@@ -18,6 +19,9 @@ export interface View {
   forward: Vector3;
   halfAngle: number;
 }
+
+/** 时间屋的主光从左前方斜照殿门，把立面和拱洞的层次拉开。 */
+const VOID_SUN = new Vector3(-0.62, 0.62, 0.48).normalize();
 
 /** 移动超过 1 米或转动超过约 6° 才重新筛选实例；裁剪锥的余量大于这个角度。 */
 const MOVE = 1;
@@ -62,6 +66,8 @@ export class World {
     this.outdoors.add(lookout.root, lookout.far!, tower.root, sanctuary.root, this.clouds.group, this.pole(),
       this.korin.root, this.upa.root, this.kami.root);
     scene.add(this.outdoors, timechamber.root);
+    this.outdoors.add(lightSpill(a.portal));
+    timechamber.root.add(lightSpill(a.void_portal));
     timechamber.root.visible = false;
     if (tier.surface) this.mirror(timechamber.root);
     this.interiors = [
@@ -75,6 +81,7 @@ export class World {
   private mirror(root: Group) {
     const flipped = new Group();
     for (const o of [...root.children] as Mesh[]) {
+      if (o.name === 'spill') continue;
       if (o.name.endsWith('_stone')) {
         const m = (o.material as Material).clone();
         Object.assign(m, { transparent: true, opacity: 0.86 });
@@ -122,7 +129,7 @@ export class World {
     const inVoid = region === 'void';
     this.outdoors.visible = !inVoid;
     this.stages.timechamber.root.visible = inVoid;
-    if (inVoid) this.sky.focusShadow(VOID_ORIGIN, 24);
+    if (inVoid) this.sky.focusShadow(VOID_ORIGIN, 34, VOID_SUN);
     else if (region === 'lookout') this.sky.focusShadow(new Vector3(0, LOOKOUT_Y + 4, 0), 68);
     else if (region === 'tower') this.sky.focusShadow(new Vector3(0, DECK_Y + 4, 0), 22);
     else this.sky.focusShadow(new Vector3(4, 4, 66), 58);
