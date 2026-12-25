@@ -43,6 +43,7 @@ node tests/zoom.mjs deck tower 9,303,22 0,300,0 50      # 近景截图 tests/sho
 | `timechamber.py` | `timechamber.glb` | 时间屋内部；`gateway` 是单独的 Builder，因为它不投影 |
 | `characters.py` | `korin` `goku` `upa` `kami` `.glb` | 四个角色，每个一份 |
 | `figure.py` | — | 角色造型工具：放样、五官贴片、发束、手、部件层级 |
+| `wares.py` | — | 室内近景陈设：旋制器皿、倒角木板、经卷架与架上器物、石块墙面 |
 | `nimbus.py` | `nimbus.glb` | 筋斗云（体素融合 → 平滑 → 减面） |
 | `verify.py` | — | 翻面自检 |
 
@@ -96,7 +97,7 @@ b.build(ao=1.6); c.build()
 
 **写脚本时用“颜色名”，导出时并成“目标材质”。** `PALETTE` 给颜色，`TARGET` 给归并关系。例如 `red`、`blue`、`paint` 都并入 `matte`，颜色写进顶点色，因此只占一次绘制。
 
-- 目标材质：`matte plaster tile stone relief roof gold wood rock grass leaf glow crystal cloud toon`。
+- 目标材质：`matte plaster tile stone relief roof gold wood rock grass leaf glow crystal cloud toon porcelain`。
 - 一次性颜色用 `paint` 加 `color='#rrggbb'`；`color` 也可以是 `lambda v: (r, g, b)`，此时是**线性**值，`v` 是局部坐标。
 - 最终颜色 = 贴图 albedo × 顶点色（调色板色 × `color` × AO）。所以有贴图的材质，调色板色应偏亮。
 - 顶点色必须写成渲染用颜色层。`export()` 里的 `check_colors` 会断言 `COLOR_0` 存在，缺了会直接报错。
@@ -119,7 +120,7 @@ b.build(ao=1.6); c.build()
 | `link_copy(objs, …)` 放多份，再 `drop(objs)` | 共享同一网格 | 自动合并为 `InstancedMesh` |
 | `lod(objs, 'x', ratio)` | `LOD1_x` | 同名实例的远景版。切换与剔除距离在 `src/world/instances.ts` 的 `RANGES`，键是 `x_<材质>`；**没有登记就永远不切换** |
 | `anchor('korin', x, y, z, rot)` | `ANCHOR_korin` | `world.anchors.korin`，含世界位置与朝向；全部场景共用一张表，名字不能重复 |
-| `figure.finish(name, …)` | `<名>_body` `_head` `_eyes` `_arm` `_armb` `_tail` `_sash` | `Actor` 按后缀找节点，绕其原点做动作 |
+| `figure.finish(name, …)` | `<名>_body` `_head` `_eyes` `_mouth` 或 `_lips` `_arm` `_armb` `_tail` `_sash` | `Actor` 按后缀找节点，绕其原点做动作 |
 | `Builder('gateway')` | `gateway_*` | `world.ts` 按前缀关掉投影 |
 
 正在使用的锚点：`landing palace_hall kami annex_0 annex_1 portal portal_exit chamber_lamp pole_top`（神殿）、`korin korin_landing pole_bottom`（塔）、`upa takeoff`（圣地）、`void_portal void_exit`（时间屋）。改名前先在 `src/` 里搜索。
@@ -213,30 +214,80 @@ npm run build && node tests/zoom.mjs gong ground 9,2.4,90 6,1.4,84 50
 | 工具 | 用途 |
 | --- | --- |
 | `loft(b, rows, color, …)` | 沿样条放样椭圆截面，`rows` 每项 `(x, y, z, 半宽[, 半厚])`。`caps` 是两端圆头，衣领处要接近 0，否则圆头会包住脖子；`fold=folds(…)` 加衣褶 |
-| `skull(b, 中心, r, color, shape)` | 对单位球逐点变形成头 |
+| `skull(b, 中心, r, color, shape, lats=, lons=)` | 对单位球逐点变形成头；`lats`/`lons` 自定经纬线，在皱纹处加密。天神的额纹间距只有 2 cm，默认 28 行刻不出来 |
 | `Face(b, tree)` 的 `oval` `shape` `stroke` | 五官贴片，坐标是正视图的 (x, z)。`off` 是离曲面的高度，叠层间隔至少 1.5 mm |
 | `lock` | 一缕发束、流苏、毛簇 |
 | `hand(m, 变换, 肤色, 'open' / 'fist', s)` | 带手指的手；`s` 决定拇指在哪一侧；变换用 `pointing(手腕, 指向, 掌心朝向)` |
 | `band(b, tree, [(角度, z)…])` | 贴着身体绕行的带子：领口、背带、头带 |
 | `figure.finish(名, 部件)` | 建层级、统一烘 AO、导出 |
 
-部件是 `{名: (Builder, 枢轴[, 父部件])}`，名字固定为 `body head eyes arm armb tail sash`，除 `body` 外都可省略。`src/world/actor.ts` 按后缀取用：
+部件是 `{名: (Builder, 枢轴[, 父部件])}`，名字固定为 `body head eyes mouth lips arm armb tail sash`，除 `body` 外都可省略。`src/world/actor.ts` 按后缀取用：
 
 - `body` 呼吸；`head` 轻摆；`eyes` 竖向压扁即眨眼，闭眼的黑线画在 `head` 上，平时被眼睛盖住。
+- 嘴二选一：`mouth` 平时张开（小悟空、乌帕），`lips` 平时压扁藏在唇线后面（卡林仙人、天神）；说话时都按竖向缩放开合，枢轴放在嘴的高度。
 - `arm` 是挥手的那只，枢轴在哪一侧由模型决定，运行时自动取反；`tail`、`sash` 摆动。
 - 没有骨骼蒙皮，关节处让两个部件互相插入一段，转动时才不露缝。
 
-材质名是 `toon`：两段明暗（`assets.ts` 的 `TOON_LIGHT`）加沿法线外扩的描边（`actor.ts` 的 `OUTLINE`，30 m 外不画）。
+材质名是 `toon`：两段明暗（`assets.ts` 的 `TOON_LIGHT`）加沿法线外扩的描边（`actor.ts` 的 `OUTLINE`，16 m 外不画；角色 100 m 外整个不画）。
 
 近景检查，0 度为正面：
 
 ```bash
-npm run models -- characters && npm run build
+ONLY=korin,kami npm run models -- characters && npm run build      # ONLY 只重建列出的角色
 node tests/zoom.mjs a @goku 0,0.9,2.9 0.75 30 -- b @goku 38,1.0,2.9 0.75 30     # 方位角,眼高,距离  注视高度  视野
 TIME=40.78 node tests/zoom.mjs blink @goku 20,0.9,2 0.95 30                      # 指定动作时刻，这一刻正在眨眼
 ```
 
-## 10. 已知坑
+### 四个角色的比例与改法
+
+数值以 `characters.py` 各函数开头的说明为准，改了几何要同步改说明。单位米。
+
+| 角色 | 总高 | 头高 : 总高 | 关键数值 | 想改什么 → 动哪里 |
+| --- | --- | --- | --- | --- |
+| 小悟空 | 1.21（含发 1.51） | 1 : 3.0 | 脸在 `kid_face()`，与乌帕共用 | 发束：`goku()` 里的 `lock` 列表 |
+| 乌帕 | 约 1.5 | — | `gap=.03` 是双眼外移量 | 流苏：`upa()` 上层 22 缕 |
+| 卡林仙人 | 2.70（不含耳） | 1 : 4.5 | 颈长 0.20，吻部前突 0.14，耳高出颅顶 0.22 | 眼睛睁开程度：`OPEN`；吻部：`cat()` 的 `muzzle`；体型：`body = loft(...)` 每行是（x, y, z, 半宽, 半厚） |
+| 天神 | 2.02（不含触角） | 1 : 4.6 | 额纹 4 道深 8 mm，耳长 0.25 | 皱纹位置与深度：`furrow()`；下颌宽窄：`elder()` 的 `side`；肤色双色：`SKIN`、`FOLD` |
+
+验收固定拍四张：全身正面、全身侧面、脸部特写、仰视 3/4。不要只拍半身，看不出头身比。
+
+```bash
+node tests/zoom.mjs korin-front @korin 0,1.6,5.6 1.55 36 -- korin-side @korin 90,1.6,5.6 1.55 36 \
+  -- korin-face @korin 12,2.42,1.75 2.42 34 -- korin-low @korin 38,0.5,4.6 1.65 42
+TIME=42 node tests/zoom.mjs kami-front @kami 0,1.2,4.6 1.15 36 -- kami-side @kami 90,1.2,4.6 1.15 36 \
+  -- kami-face @kami -16,1.84,1.25 1.86 34 -- kami-low @kami -38,0.4,3.6 1.25 42
+```
+
+默认时刻 `TIME=40.5` 时天神正在眨眼，看眼睛要换成 42。
+改身高后要一起改 `src/world/world.ts` 里 `new Actor(模型, 高度)`：气泡位置与对话时的视线都用它。
+**概念图不等于原作。** 概念图 02 把卡林仙人画成圆胖笑脸猫，照抄会偏离漫画；动手前先列原作特征，再决定听谁的。
+
+## 10. 室内近景陈设
+
+原则：性能预算按**屏幕覆盖率**分配。人能凑到 1 m 看的东西给高模，20 m 外看不清的东西不花面数。
+
+- 一间配殿的陈设合成一组 `annexware_*`，两间殿共用同一份网格（实例化）。9 m 内用高模，之外换 `LOD1_annexware_*`（圆周 8～24 段），48 m 外不画。距离在 `instances.ts` 的 `RANGES`。
+- `Builder.near = 24` 之后，圆周段数低于 24 的旋转体会让构建直接报错。近景陈设都要设它，不要为了通过而调低。
+- `turned()` 的外轮廓至少 7 圈，自动补内凹底足、足沿与口沿圆角、有厚度的内壁。
+- `plank()` 自带倒角；木纹沿长边拉伸，端面压暗。不要用 `Builder.box('wood', …)` 做近景家具，它没有倒角，拼板缝也会横过来。
+- 釉面材质 `porcelain`：贴图下部是青花纹样，顶端一条是空白釉，素色器皿取空白处再乘顶点色，因此所有器皿只占一次绘制。
+- 加一种器皿：在 `VASES`、`BOWLS`、`CROCKS` 里加一行轮廓，再写进 `TIERS` 的某一层。
+
+## 11. 仓库内容约定
+
+| 进仓库 | 不进仓库（已在 `.gitignore`） |
+| --- | --- |
+| `src/`、`tools/blender/`、`tests/*.mjs`、配置文件 | `dist/`、`node_modules/`、`.venv*/`、`__pycache__/` |
+| `public/models/*.glb`、`public/textures/*.webp`（运行时要加载） | `tests/shots/` 全部截图，包括 `compare-*.png` |
+| 文档，以及 `docs/concepts/*.jpg` 五张概念图（设计输入） | `*.log`、基准原始输出、临时导出、`.DS_Store` |
+
+PR 里的效果图放外部图床，不提交。开 PR 前检查一次，应当没有输出：
+
+```bash
+git ls-files | grep -E '^(dist|node_modules|tests/shots|\.venv)|\.(log|png)$|DS_Store'
+```
+
+## 12. 已知坑
 
 | 现象 | 原因与做法 |
 | --- | --- |

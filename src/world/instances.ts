@@ -6,7 +6,7 @@ const RANGES: Record<string, readonly [lod: number, cull: number]> = {
   topiary_leaf: [30, 420], pot_plaster: [Infinity, 260], lamp_plaster: [Infinity, 260], lamp_glow: [Infinity, 420],
   towerband_plaster: [40, 700], towerrelief_plaster: [Infinity, 320], towerpost_plaster: [16, 130],
   cypress_leaf: [34, Infinity], fern_leaf: [Infinity, 190], tuft_leaf: [Infinity, 62], flower_leaf: [Infinity, 80], bush_leaf: [Infinity, 260],
-  annexware_plaster: [9, 70], annexware_wood: [9, 70], annexware_porcelain: [9, 70], annexware_matte: [9, 70],
+  annexware_plaster: [9, 48], annexware_wood: [9, 48], annexware_porcelain: [9, 48], annexware_matte: [9, 48],
   pine_leaf: [70, 1100], oak_leaf: [75, 1100],
 };
 /** 裁剪锥比镜片宽一圈，快速转头时边缘不缺画（做法来自 taohuayuan-pico/stereo.mjs）。 */

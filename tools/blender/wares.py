@@ -33,6 +33,9 @@ def turned(b, profile, th, seg, color=None, local=None, reps=0, steps=3, depth=.
     inner = [(max(.004, r - th), z) for r, z in reversed(outer[1::2]) if z > z0 + h * depth]      # 内壁看不清，圈数减半
     body = [(r, max(z, z0 + e)) for r, z in outer]
     rows = foot + body + lip + inner + [(1e-7, inner[-1][1] - e)]
+    if seg < 28:                                  # 远景：口沿收成一圈，内壁只留一段
+        foot, lip, inner = [], [], [(max(.004, r1 - th), z1), (max(.004, r1 - th), z1 - h * .25)]
+        rows = body + inner + [(1e-7, z1 - h * .3)]
     arc = [0.0]
     for p, q in zip(body, body[1:]):
         arc.append(arc[-1] + math.hypot(q[0] - p[0], q[1] - p[1]))
@@ -166,6 +169,8 @@ def crock(b, m, i, seg):
 def scroll(b, m, i, seg):
     """卷轴：纸卷 + 两端轴头 + 系带。"""
     paper, tie = [(MI, HONG), ('#e2d2ae', QING), ('#efe6d2', ZHE), ('#dccaa2', HONG)][i % 4]
+    if seg < 24 and i > 3:
+        return                                    # 远景只留每堆最上面一卷
     seg = min(seg, 24)
     L, r = .34 + .03 * (i % 3), .030 + .004 * (i % 2)
     rod(b, m @ Vector((-L / 2, 0, r)), m @ Vector((L / 2, 0, r)), r, seg, paper, knob=.016)
@@ -195,7 +200,7 @@ TIERS = [
 def rack(b, m, detail=1.0, seed=3):
     """经卷架：长 2 m、深 0.40 m。四根立柱、四层各两块拼板、板下横枨与斜托架。架底在 z=0，正面朝 -Y。"""
     rnd = random.Random(seed)
-    seg = 32 if detail >= 1 else 14
+    seg = 32 if detail >= 1 else 8
     at = lambda *p: m @ Matrix.Translation(p)
     up = Matrix.Rotation(-PI / 2, 4, 'Y')         # 木板长边竖起来
     levels = [.12, .80, 1.48, 2.16]
@@ -224,7 +229,7 @@ def rack(b, m, detail=1.0, seed=3):
 def great_jar(b, m, detail=1.0, k=1.0):
     """青花大罐，高 1.40 m、最大直径 1.60 m：底足 → 足墙 → 下腹 → 最大径 → 肩 → 颈 → 外翻口沿。"""
     prof = [(.40, 0), (.41, .05), (.44, .10), (.62, .32), (.77, .62), (.80, .84), (.72, 1.06), (.54, 1.20), (.47, 1.27), (.49, 1.34), (.58, 1.40)]
-    turned(b, prof, .035, 64 if detail >= 1 else 28, None, m @ Matrix.Scale(k, 4), 3, 5 if detail >= 1 else 2, .06)
+    turned(b, prof, .035, 64 if detail >= 1 else 24, None, m @ Matrix.Scale(k, 4), 3, 5 if detail >= 1 else 2, .06)
 
 
 def blockwork(b, r, levels, openings, detail=1.0, cols=40, thick=.030, seed=9):

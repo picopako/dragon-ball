@@ -26,7 +26,8 @@ export class Actor {
   talking = false;
   private readonly parts: Partial<Record<'body' | 'head' | 'eyes' | 'mouth' | 'lips' | 'arm' | 'armb' | 'tail' | 'sash', Object3D>> = {};
   private wave = 0;
-  private readonly outlines: Mesh[] = [];
+  private readonly detailed: Mesh[] = [];
+  private readonly distant: Mesh[] = [];
 
   constructor(model: Group, readonly height: number, private readonly phase = 0, outline = true) {
     this.root.add(model);
@@ -39,10 +40,16 @@ export class Actor {
       }
     });
     for (const mesh of meshes) {
+      if (mesh.name.endsWith('_far')) {
+        mesh.visible = false;
+        mesh.castShadow = mesh.receiveShadow = true;
+        this.distant.push(mesh);
+        continue;
+      }
+      this.detailed.push(mesh);
       mesh.castShadow = mesh.receiveShadow = true;
       if (!outline || [this.parts.eyes, this.parts.mouth, this.parts.lips].includes(mesh.parent!)) continue;
       const line = new Mesh(mesh.geometry, OUTLINE);
-      this.outlines.push(line);
       mesh.add(line);
     }
   }
@@ -58,9 +65,11 @@ export class Actor {
     return out.copy(this.root.position).setY(this.root.position.y + this.height * this.root.scale.y);
   }
 
-  /** 远处看不出描边，省掉一半面数。 */
+  /** 远处换成两成面数的网格，也不画描边（描边是近景网格的子节点）。没有远景版的角色保持原样。 */
   set near(near: boolean) {
-    for (const o of this.outlines) o.visible = near;
+    if (!this.distant.length) return;
+    for (const o of this.detailed) o.visible = near;
+    for (const o of this.distant) o.visible = !near;
   }
 
   faceTo(target: Vector3) {

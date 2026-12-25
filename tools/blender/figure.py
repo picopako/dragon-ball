@@ -217,8 +217,11 @@ def band(b, tree, path, width, color, th=.008):
     b.add('paint', verts, faces, color)
 
 
-def finish(name, parts, ao=.16):
-    """parts: {部件: (Builder, 枢轴[, 父部件])}。枢轴为角色坐标；子部件跟随父部件一起动。"""
+def finish(name, parts, ao=.16, far=.2):
+    """parts: {部件: (Builder, 枢轴[, 父部件])}。枢轴为角色坐标；子部件跟随父部件一起动。
+
+    far: 每个部件另存一份按此比例减面的 `<网格名>_far`，挂在同一枢轴上，16 m 外由 actor.ts 换用；0 为不要。
+    """
     empties, meshes = {}, []
     for part, (b, pivot, *parent) in parts.items():
         e = bpy.data.objects.new(f'{name}_{part}', None)
@@ -232,6 +235,16 @@ def finish(name, parts, ao=.16):
     for o, e, pivot in meshes:
         o.data.transform(Matrix.Translation(-pivot))
         o.parent = e
+        if far:
+            low = o.copy()
+            low.data = o.data.copy()
+            low.name = low.data.name = f'{o.name}_far'
+            bpy.context.scene.collection.objects.link(low)
+            mod = low.modifiers.new('far', 'DECIMATE')
+            mod.ratio = far
+            low.data = bpy.data.meshes.new_from_object(low.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+            low.data.name = low.name
+            low.modifiers.clear()
     export(f'{name}.glb')
 
 

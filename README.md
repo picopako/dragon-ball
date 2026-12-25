@@ -38,7 +38,8 @@ npm run preview    # 预览 dist/
 npm test           # 用本机 Chrome 走完整条动线（需先 build），截图存到 tests/shots/
 npm run test:xr    # 用 iwer 模拟头显与手柄，走通全空间流程（需先 build）
 npm run compare    # 与五张概念图同机位并排，存到 tests/shots/compare-*.png
-npm run bench      # 固定机位帧率基准（需先 build，约一分钟；测量时关掉高负载程序）
+npm run bench      # 固定机位帧率基准（需先 build，数分钟；可加 -- "双眼 High" 只测一组）
+npm run regress    # High ÷ 画质全关的倍率，日常回归用
 ```
 
 生成好的 GLB 已放在 `public/models/`，不重建模型时无需安装 Blender。
@@ -86,16 +87,18 @@ npm run bench      # 固定机位帧率基准（需先 build，约一分钟；�
 | --- | --- |
 | CPU | 4 ms，其中游戏逻辑 1.5 ms |
 | GPU | 8 ms |
-| draw call | 140（基准实测峰值 99） |
-| 三角面 | 90 万（实测峰值 72.7 万） |
-| 纹理显存（含阴影贴图） | 112 MB（实测 104 MB） |
+| draw call | 140（基准实测峰值 124） |
+| 三角面 | 90 万（基准峰值 77.2 万；第三人称升空约 86.6 万） |
+| 纹理显存（含阴影贴图） | 112 MB（实测 109.7 MB） |
 | 全屏后处理 | 网页 High 1 个，其余 0 个 |
+
+后三项上限定于内容较少时，来自当时的实测峰值 99 / 72.7 万 / 104 MB 加第三人称余量；内容增加后没有放宽。
 
 | 档位 | 头显分辨率 | 注视点渲染 | MSAA | 网页 DPR 上限 | 阴影 | 材质 | 后处理 | 积云 | LOD 距离 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| High | 1.0 | 0.4 | 开 | 1.5 | 2048 | 反照率 + 法线 + 天光补光，金属为 PBR | 仅网页 | 0.8 | 1.0 |
-| Medium | 0.9 | 0.6 | 开 | 1.25 | 1024 | 反照率 + 法线 | 无 | 0.6 | 0.8 |
-| Low | 0.81 | 0.8 | 关 | 1.0 | 无 | 顶点色 | 无 | 0.3 | 0.6 |
+| High | 0.85 | 0.5 | 开 | 1.5 | 2048 | 反照率 + 法线 + 天光补光，金属为 PBR | 仅网页 | 0.8 | 1.0 |
+| Medium | 0.8 | 0.6 | 开 | 1.25 | 1024 | 反照率 + 法线 | 无 | 0.6 | 0.8 |
+| Low | 0.72 | 0.8 | 关 | 1.0 | 无 | 顶点色 | 无 | 0.3 | 0.6 |
 
 后处理在一个全屏 pass 里完成抗锯齿、墨线、泛光、色调映射和暗角。头显直接画进系统缓冲，保留原生 MSAA 与注视点渲染，因此**头显里没有墨线和泛光**。
 
@@ -105,7 +108,7 @@ npm run bench      # 固定机位帧率基准（需先 build，约一分钟；�
 
 最近一次实测与未达标项见 `docs/concepts/NOTES.md`。单项成本用 `node tests/cost.mjs puffs:0.5 shadow:0` 归因，环境变量 `VIEWS=4,6` 选机位。
 
-`npm run bench` 每帧等 GPU 画完再计时，每个机位轮测四轮，取第二快的一轮判定，并列出最慢一轮。双眼数据是桌面 GPU 上的并排模拟，**不能代替头显真机验收**。真机上请打开统计面板，走完整条动线，记录平均帧率与 P95。
+`npm run bench` 每帧等 GPU 画完再计时，每个机位测五轮，以 P95 的中位数判定，并列出每轮原始值；偏离 40% 以上的轮次作废重测。`npm run regress` 只比较 High 与画质全关的倍率，受后台负载影响小，适合日常回归。双眼数据是桌面 GPU 上的离屏模拟，**不能代替头显真机验收**；真机步骤见 `docs/PICO_VALIDATION.md`。
 
 ## 重新生成模型
 
@@ -134,6 +137,7 @@ npm run models -- lookout tower     # 只重建指定模块
 | `tower.py` | `tower.glb` | 卡林塔与塔顶观景台 |
 | `sanctuary.py` | `sanctuary.glb` | 圣地草原、树林、帐篷、远山 |
 | `characters.py`、`figure.py` | `korin` `goku` `upa` `kami` `.glb` | 四个角色与造型工具 |
+| `wares.py` | （供其他脚本调用） | 室内近景陈设：器皿、木架、石块墙 |
 | `nimbus.py` | `nimbus.glb` | 筋斗云 |
 | `materials.py`、`textures.py` | `materials.glb` | 全部材质贴图与叶片图集，numpy 程序化生成 |
 | `sky_clouds.py` | `puff_a.webp` `puff_b.webp` `sea.webp` | 体积云光照面片与云海高度、阴影 |
@@ -152,6 +156,7 @@ RAW=1 npm run models -- tower       # 另存未压缩版供检查，不影响发
 
 - `docs/concepts/`：场景概念图与美术风格参考
 - `docs/BLENDER_HANDOVER.md`：建模管线移交文档，接手改模型先读它
+- `docs/PICO_VALIDATION.md`：头显真机验证步骤与记录表
 - `tools/blender/`：建模脚本
 - `public/models/`：生成的 GLB
 - `src/core/`：渲染循环、输入、布局常量、画质分档与降档、统计、基准模式
@@ -160,6 +165,7 @@ RAW=1 npm run models -- tower       # 另存未压缩版供检查，不影响发
 - `src/xr/`：全空间会话、手柄与手势、头显内字幕和白雾
 - `src/ui/`：HUD 与样式
 - `src/game.ts`、`src/story.ts`：玩法状态机、台词与目标
+- 截图、`dist/`、日志等产物不进仓库，约定见移交文档第 11 节
 - `tests/`：浏览器走查、全空间模拟、帧率基准、概念图对照；`zoom.mjs` 拍任意机位近景，`cost.mjs` 做成本归因
 
 ## 参考
