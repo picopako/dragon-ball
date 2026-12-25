@@ -19,7 +19,7 @@ def crown(b, c, r, cards, size, seed, tint=(1, 1, 1), cell='cluster', core=(.055
     """椭球树冠：内部一个暗色实心核挡住天空，外面铺叶片团面片。"""
     rnd = random.Random(seed)
     c, r = Vector(c), Vector(r if not isinstance(r, (int, float)) else (r, r, r))
-    b.ball('leaf', c, tuple(r * .74), 8, 6, color=lambda v: core)
+    b.ball('leaf', c, tuple(r * .74), *((8, 6) if cards > 12 else (5, 4)), color=lambda v: core)
     for i in range(cards):
         z = 1 - 2 * (i + .5) / cards
         a = i * 2.39996 + rnd.uniform(-.3, .3)
@@ -108,7 +108,7 @@ def shrub(name='shrub', cards=30, size=.42):
         for k in range(12):
             a, z = k * 2.4, rnd.uniform(.35, .95)
             p = Vector((.95 * math.cos(a) * math.sqrt(1.05 - z * z * .8), .85 * math.sin(a) * math.sqrt(1.05 - z * z * .8), .25 + z * .95))
-            b.ball('paint', p, .075, 5, 4, color=('#f3697e', '#fff3c0', '#f6a52c')[k % 3])
+            b.ball('paint', p, .08, 4, 3, color=('#f3697e', '#fff3c0', '#f6a52c')[k % 3])
     return b.build(60, into='leaf')
 
 

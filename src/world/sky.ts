@@ -48,8 +48,8 @@ export class Sky {
           vec3 d = normalize(vDir);
           float h = max(d.y, 0.0);
           // 天顶深蓝 → 中段天蓝 → 地平线暖白
-          vec3 col = mix(uHorizon, vec3(0.13, 0.43, 0.94), smoothstep(0.0, 0.085, h));
-          col = mix(col, vec3(0.012, 0.125, 0.58), smoothstep(0.02, 0.27, h));
+          vec3 col = mix(uHorizon, vec3(0.13, 0.43, 0.94), smoothstep(0.0, 0.045, h));
+          col = mix(col, vec3(0.012, 0.125, 0.58), smoothstep(0.0, 0.25, h));
           // 高空卷云：沿一个方向拉长的薄丝
           vec2 p = d.xz / (h + 0.22);
           float wisp = texture2D(uNoise, vec2(p.x * 0.16 + p.y * 0.07, p.y * 0.62 - p.x * 0.24)).a * 0.6 + texture2D(uNoise, p * 0.11 + 0.4).a * 0.4;

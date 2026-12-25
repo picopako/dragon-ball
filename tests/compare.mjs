@@ -11,9 +11,9 @@ await mkdir(shots, { recursive: true });
 const VIEWS = {
   '01': { file: '01-korin-tower-base-upa', eye: [1.5, 1.6, 101], target: [2.6, 8.0, 70], fov: 50, cloud: [0.75, 1.0, 97.3, 2.7], region: 'ground' },
   '02': { file: '02-nimbus-ascent-korin', eye: [3, 311, 40], target: [-3, 302, 0], fov: 50, cloud: [3.9, 308.0, 34.0, 2.5], spiral: true, region: 'tower' },
-  '03': { file: '03-kamis-lookout-panorama', eye: [-26, 622, 136], target: [-6, 590, 0], fov: 48, region: 'lookout' },
+  '03': { file: '03-kamis-lookout-panorama', eye: [-22, 619, 113], target: [-4, 594, 0], fov: 50, region: 'lookout' },
   '04': { file: '04-kamis-lookout-courtyard', eye: [0, 604.0, 48.5], target: [0, 606.6, -20], fov: 58, region: 'lookout' },
-  '05': { file: '05-hyperbolic-time-chamber', eye: [7981, 2.4, 30], target: [7999.5, 4.0, 0], fov: 55, region: 'void' },
+  '05': { file: '05-hyperbolic-time-chamber', eye: [7980.6, 2.4, 27.6], target: [8000.3, 4.4, 5.0], fov: 55, region: 'void' },
 };
 const only = process.argv.slice(2);
 const { browser, url, close } = await open();

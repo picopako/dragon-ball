@@ -1,6 +1,6 @@
 import {
   Color, DoubleSide, Group, Material, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D,
-  Quaternion, ShaderChunk, SRGBColorSpace, Vector2, Vector3, type BufferGeometry, type Texture,
+  Quaternion, ShaderChunk, SRGBColorSpace, Vector3, type BufferGeometry, type Texture,
 } from 'three';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -36,9 +36,6 @@ const LEAF_NORMAL = ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 
 const TOON_LIGHT = ShaderChunk.lights_lambert_pars_fragment.replace(
   'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
   'float dotNL = 0.80 * smoothstep( 0.02, 0.16, dot( geometryNormal, directLight.direction ) );',
-).replace(
-  'reflectedLight.indirectDiffuse += irradiance *',
-  'reflectedLight.indirectDiffuse += irradiance * vec3( 1.42, 1.32, 1.18 ) *', // 暗面提亮并偏暖：亭内、背光处的角色不发灰
 );
 
 /**
@@ -78,21 +75,18 @@ export class Materials {
   private make(s: MeshStandardMaterial): Material {
     // 发光体颜色直接来自顶点色，不参与光照；乘到 1 以上才能触发泛光
     if (s.name === 'glow') return new MeshBasicMaterial({ vertexColors: true, fog: true, color: new Color(2.2, 2.0, 1.7) });
-    if (s.name === 'crystal') return new MeshStandardMaterial({ color: '#a9d4f2', roughness: 0.04, envMap: this.environment, envMapIntensity: 0.9, transparent: true, opacity: 0.13, depthWrite: false });
+    if (s.name === 'crystal') {
+      // 玻璃：正对处几乎全透，不给沙子蒙灰；越靠轮廓越实，瓶身才看得出来
+      const glass = new MeshStandardMaterial({ color: '#8fc4ec', roughness: 0.04, envMap: this.environment, envMapIntensity: 0.8, transparent: true, opacity: 1, depthWrite: false });
+      glass.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>',
+          'diffuseColor.a = mix(0.05, 0.62, pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.2));\n#include <opaque_fragment>');
+      };
+      return glass;
+    }
     if (s.name === 'toon') return this.toon();
     const { surface } = this.tier;
     const t = this.library.get(s.name);
-    if (s.name === 'glaze') {
-      // 白釉圆顶：借用灰泥贴图，反射天空与云海，受光面白、背光面偏冷蓝
-      const p = this.library.get('plaster')!;
-      const glaze = this.tier.ibl
-        ? new MeshStandardMaterial({ vertexColors: true, map: p.map, normalMap: p.normalMap, normalScale: new Vector2(0.5, 0.5), roughness: 0.34, envMap: this.environment, envMapIntensity: 0.8 })
-        : new MeshLambertMaterial({ vertexColors: true, ...(surface && { map: p.map }) });
-      glaze.onBeforeCompile = (shader) => {
-        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', GLAZE_DISTANCE);
-      };
-      return glaze;
-    }
     if (s.name === 'leaf') return this.leaf(t!.map!);
     if (s.name === 'gold') {
       return new MeshStandardMaterial({
@@ -124,10 +118,6 @@ export class Materials {
     return m;
   }
 }
-
-/** 白釉圆顶隔着空气看会染上天青：82 米内是纯白，到 112 米渐变为淡青绿（概念图 04 近看白、03 全景看青）。 */
-const GLAZE_DISTANCE = /* glsl */ `#include <color_fragment>
-diffuseColor.rgb *= mix(vec3(1.0), vec3(0.16, 0.62, 0.64), 0.9 * smoothstep(82.0, 112.0, length(vViewPosition)));`;
 
 /** 贴图的平均色：低档去掉贴图后用它保持整体色调。 */
 function average(map: Texture) {

@@ -205,7 +205,7 @@ export class World {
 
     for (const actor of [this.korin, this.upa, this.kami]) {
       const d = actor.root.position.distanceTo(player);
-      actor.root.visible = !inVoid && d < 180 * this.tier.reach && above === (actor === this.kami);
+      actor.root.visible = !inVoid && d < 100 * this.tier.reach && above === (actor === this.kami);
       if (!actor.root.visible) continue;
       actor.near = d < 30;
       actor.waving = d < 60 && d > 3.2 ? 1 : 0;

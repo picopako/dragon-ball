@@ -9,7 +9,7 @@ import bpy  # noqa: F401  独立 bpy 模块需先导入它，mathutils 才可用
 from mathutils import Matrix
 
 import foliage
-from common import (PI, TAU, Builder, anchor, belvedere, drop, eave_band, export, link_copy, lod, material,
+from common import (PI, TAU, Builder, anchor, belvedere, drop, export, link_copy, lod, material,
                     reset, spire, srgb)
 
 R_RIM = 62.0        # 平台半径
@@ -24,15 +24,20 @@ FRONT = -PI / 2
 
 def bowl(b, c):
     """浮岛底部（概念图 03）：大理石厚檐 → 浮雕金带 → 白石碗 → 第二道金带 → 收束的吊座。"""
-    b.lathe('white', [(60.6, -4.4), (62.3, -4.1), (62.3, -.5), (62.9, -.3), (62.9, 0), (R_RIM, 0)], 128)
-    for i in range(32):                              # 檐口石板接缝
+    # 檐口自上而下四层：挑出的压顶、凹槽、整圈石块、内收的托座
+    b.lathe('white', [(59.8, -6.0), (61.0, -5.7), (61.0, -4.9), (61.6, -4.7), (62.3, -4.3), (62.3, -1.35), (62.0, -1.25),
+                      (62.0, -1.0), (63.3, -.75), (63.3, 0), (R_RIM, 0)], 128)
+    b.lathe('gold', [(61.0, -5.62), (61.22, -5.56), (61.22, -5.2), (61.0, -5.14)], 96)
+    for i in range(32):                              # 石块接缝：压顶与立面错缝
         a = TAU * i / 32
-        b.box('sand', 62.3 * math.cos(a), 62.3 * math.sin(a), -4, .08, .16, 3.5, a)
-    at = lambda t, k=0.0: ((59.6 + k) * math.cos(t) ** 1.2, -4.4 - (45 + k * .6) * math.sin(t))
+        b.box('trim', 62.3 * math.cos(a), 62.3 * math.sin(a), -4.3, .1, .22, 2.95, a)
+        a += TAU / 64
+        b.box('trim', 63.3 * math.cos(a), 63.3 * math.sin(a), -.75, .1, .16, .76, a)
+    at = lambda t, k=0.0: ((59.4 + k) * math.cos(t) ** 1.2, -5.8 - (43 + k * .6) * math.sin(t))
     T = PI / 2 * .86
     b.lathe('stone', [at(T * i / 18) for i in range(18, -1, -1)], 128, size=15)
     # 两道金带：上下线脚 + 半圆浮雕
-    for t0, t1, n, k in ((.012, .115, 40, .45), (.46, .53, 28, .4)):
+    for t0, t1, n, k in ((.012, .135, 40, .5), (.46, .545, 28, .45)):
         b.lathe('gold', [at(t1), at(t1, k)], 128)
         b.lathe('gold', [at(t1, k), at((t0 + t1) / 2, k), at(t0, k)], 128, band=1)
         b.lathe('gold', [at(t0, k), at(t0)], 128)
@@ -42,29 +47,43 @@ def bowl(b, c):
         for i in range(n):                          # 饰带上等距的金钉
             a = TAU * i / n
             r, z = at((t0 + t1) / 2, k + .02)
-            b.ball('gold', (r * math.cos(a), r * math.sin(a), z), .5, 10, 6)
+            b.ball('gold', (r * math.cos(a), r * math.sin(a), z), .6, 8, 5)
+            if t0 < .1 and i % 2 == 0:                # 饰带上的半圆浮雕（概念图 03）
+                for rad in (.066, .048):
+                    pts = []
+                    for q in range(9):
+                        u = PI * q / 8
+                        rr, zz = at(t1 - .012 - (t1 - t0 - .03) * rad / .066 * math.sin(u), k + .06)
+                        d = a - rad * math.cos(u)
+                        pts.append((rr * math.cos(d), rr * math.sin(d), zz))
+                    b.tube('gold', pts, .16, 4)
+    # 金带上下再各压一道石线脚，侧光下能看出层次
+    for t in (.155, .435, .57):
+        r, z = at(t)
+        b.lathe('white', [(r - .2, z - .5), (r + .5, z - .3), (r + .55, z + .25), (r - .2, z + .5)], 96)
     # 碗身石板接缝与半圆刻线
     for i in range(20):
         a = TAU * i / 20
         pts = []
         for q in range(12):
-            r, z = at(.115 + (.46 - .115) * q / 11, .02)
+            r, z = at(.165 + (.43 - .165) * q / 11, .02)
             pts.append((r * math.cos(a), r * math.sin(a), z))
         b.tube('sand', pts, .11, 4)
         for rad in (.05, .032):
             pts = []
             for q in range(9):
                 u = PI * q / 8
-                r, z = at(.125 + rad * 1.5 * math.sin(u), .03)
+                r, z = at(.168 + rad * 1.5 * math.sin(u), .03)
                 d = a - rad * math.cos(u)
                 pts.append((r * math.cos(d), r * math.sin(d), z))
             b.tube('sand', pts, .1, 4)
     r, z = at(T)
     b.lathe('gold', [(r - 1, z - 1.2), (r + .7, z - 1), (r + .7, z + .3), (r - .2, z + .5)], 64)
-    b.lathe('white', [(0, z - 11), (1.6, z - 10.4), (3.4, z - 7.6), (r - 3, z - 3.4), (r - 1, z - 1.2)], 48)
-    b.lathe('gold', [(0, z - 13.6), (1, z - 13.2), (1.4, z - 11.4), (2.2, z - 9.6)], 24)
+    b.lathe('white', [(0, z - 13), (2.2, z - 12.2), (4.4, z - 8.8), (r * .62, z - 5), (r * .66, z - 4.2), (r * .86, z - 3.6), (r - 1, z - 1.2)], 48)
+    b.lathe('gold', [(r * .62, z - 5.0), (r * .69, z - 4.9), (r * .69, z - 4.3), (r * .64, z - 4.2)], 48)
+    b.lathe('gold', [(0, z - 15.6), (1, z - 15.2), (1.5, z - 13.4), (2.6, z - 11.4)], 24)
     c.lathe('COL', [(0, -62), (20, -47), (46, -34), (61, -9), (63, 0), (49, 0), (R_MAIN, Z_MAIN), (0, Z_MAIN)], 48)
-    anchor('pole_top', 0, 0, z - 13.4)
+    anchor('pole_top', 0, 0, z - 15.4)
 
 
 def floors(b):
@@ -109,7 +128,7 @@ def balustrade(b, c):
                       (r - .22, .92), (r + .22, .92)], 128)
     p = Builder('baluster')
     p.lathe('white', [(.09, .18), (.15, .32), (.13, .45), (.06, .62), (.09, .78), (.11, .92)], 8)
-    proto = p.build()
+    baluster = p.build()
     far = Builder('LOD1_baluster')
     far.lathe('white', [(.11, .18), (.09, .92)], 4)
     far.build()
@@ -117,8 +136,7 @@ def balustrade(b, c):
     for i in range(n):
         a = TAU * i / n
         if i % 11:
-            link_copy(proto, r * math.cos(a), r * math.sin(a), 0, a)
-    drop(proto)
+            link_copy(baluster, r * math.cos(a), r * math.sin(a), 0, a)
     q = Builder('railpost')
     q.lathe('white', [(.42, 0), (.42, 1.3), (.5, 1.34), (.5, 1.46), (0, 1.46)], 12)
     q.ball('gold', (0, 0, 1.74), .32, 12, 8)
@@ -128,6 +146,7 @@ def balustrade(b, c):
         link_copy(proto, r * math.cos(a), r * math.sin(a))
     drop(proto)
     c.ring('COL', r - .3, r + .6, 0, 1.15, 64)
+    return baluster
 
 
 def rotunda(b, c, r, h, door_w, door_h, dome_mat, windows=6, thick=.6, ribs=12, rise=.92, inner=.85):
@@ -159,8 +178,6 @@ def rotunda(b, c, r, h, door_w, door_h, dome_mat, windows=6, thick=.6, ribs=12, 
     b.lathe('gold', [(r + .82, h - .1), (r + .82, h + .22)], 64, band=1)
     b.lathe('gold', [(r + .82, h + .22), (r + .7, h + .24)], 64)
     b.dome(dome_mat, r * .98, h + .25, r * rise, 64, 14, .03)
-    if dome_mat == 'ivory':
-        eave_band(b, r * .98, h + .25, r * rise, 64, .03, .20)
     b.dome('white', r - thick * .7, h - .2, r * inner, 64, 10, inside=True)
     for i in range(ribs):
         a = TAU * (i + .5) / ribs
@@ -215,22 +232,23 @@ def palace(b, c):
     b.at(px, py, Z_POD)
     c.at(px, py, Z_POD)
     r, h = 11.5, 8.4
-    rotunda(b, c, r, h, 2.1, 3.6, 'wall', windows=9, ribs=0, rise=.46, inner=.38)
+    rotunda(b, c, r, h, 2.1, 3.6, 'wall', windows=9, ribs=0, rise=.66, inner=.38)
     # 白色缓肩 → 拱窗鼓座 → 青绿大圆顶（概念图 03 / 04 共同的三段式）
-    belvedere(b, 7.7, h + 3.3, 5.2, 14, rise=.98, ribs=12, tip=1.5, seg=56, lucarnes=6)
+    belvedere(b, 7.8, h + 5, 6.8, 14, rise=1.04, ribs=12, tip=1.7, seg=56, lucarnes=6)
     b.ball('gold', (0, -r - .25, h - .1), (1, .2, 1), 20, 8)
-    c.lathe('COL', [(12.2, h), (10.5, h + 3), (8.6, h + 4), (8.6, h + 9), (6, h + 14), (0, h + 17)], 16)
+    c.lathe('COL', [(12.2, h), (11, h + 4), (8.8, h + 5.6), (8.8, h + 12), (6, h + 18), (0, h + 21)], 16)
 
-    # 四座角楼：白色塔身、敞窗小亭、青绿圆顶
+    # 四座角楼：白色塔身、敞窗小亭、青绿圆顶；后排高出前排一截，全景里才错落
     for i in range(4):
         a = PI / 4 + PI / 2 * i
         x, y = 13.6 * math.cos(a), 13.6 * math.sin(a)
         m = Matrix.Translation((x, y, 0))
-        b.lathe('wall', [(1.9, 0), (1.9, .7), (1.65, .9), (1.65, 10.6), (2, 11), (2, 11.4), (1.6, 11.4)], 24, local=m)
-        for z in (.9, 7.9):
+        top = 18.6 if i < 2 else 13.4
+        b.lathe('wall', [(1.9, 0), (1.9, .7), (1.65, .9), (1.65, top - .8), (2, top - .4), (2, top), (1.6, top)], 24, local=m)
+        for z in (.9, 7.9, top - 2):
             b.lathe('gold', [(1.65, z), (1.82, z + .05), (1.82, z + .3), (1.65, z + .35)], 24, local=m)
-        belvedere(b, 1.55, 11.4, 3, 6, ribs=6, tip=.6, seg=24, lucarnes=0, x=x, y=y)
-        c.cyl('COL', 1.9, 1.8, 0, 17, 8, x, y)
+        belvedere(b, 1.6, top, 3, 6, ribs=6, tip=.65, seg=24, lucarnes=0, x=x, y=y)
+        c.cyl('COL', 1.9, 1.8, 0, top + 5.6, 8, x, y)
 
     # 门廊：大拱门 + 双柱 + 青绿筒拱顶 + 金色浮雕山花
     flat = lambda u, k: (u, -15.4 + .7 * k)
@@ -321,7 +339,7 @@ def annexes(c):
     """两侧配殿共用一套网格。"""
     b = Builder('annex')
     dummy = Builder('annex_col')
-    rotunda(b, dummy, 6.5, 5.4, 1.4, 2.5, 'ivory', windows=6, ribs=0, rise=.42, inner=.34)
+    rotunda(b, dummy, 6.5, 5.4, 1.4, 2.5, 'dome', windows=6, ribs=0, rise=.42, inner=.34)
     belvedere(b, 4.3, 7, 4.4, 10, ribs=8, tip=1, lucarnes=4)
     b.lathe('white', [(8.4, -.0), (8.4, .3), (7.9, .3), (7.9, .45), (0, .45)], 48)
     b.lathe('tile', [(5.8, .46), (0, .46)], 48)
@@ -353,6 +371,57 @@ def annexes(c):
         c.cyl('COL', .8, .8, .4, 1.8, 8, 0, 4.4)
     c.at()
     drop(proto)
+
+
+def towers(c):
+    """概念图 03 的穹顶群：主殿后方两座圆塔（一高一矮）、拱廊四端的小穹顶。"""
+    b = Builder('bigtower')
+    b.lathe('wall', [(4.5, 0), (4.5, .9), (4.1, 1.2), (3.8, 1.3)], 32)
+    n = 8
+    b.round_wall('wall', 3.8, 3.35, 1.3, 14.2, [(-1.5 * PI + TAU * (i + .5) / n, .5, 9.6, 11.6) for i in range(n)], step=1.2)
+    b.lathe('glass', [(3.3, 9), (3.3, 12.8)], 24)
+    for z in (1.3, 8.4, 13.0):
+        b.lathe('gold', [(3.8, z), (4.0, z + .06), (4.0, z + .36), (3.8, z + .42)], 32)
+    b.lathe('white', [(3.8, 13.6), (4.5, 14.4), (4.5, 14.9), (3.4, 14.9)], 32)
+    b.lathe('gold', [(4.5, 14.46), (4.62, 14.5), (4.62, 14.8), (4.5, 14.84)], 32)
+    belvedere(b, 3.6, 14.9, 4.4, 10, rise=1.0, ribs=8, tip=1.1, seg=32, lucarnes=4)
+    proto = b.build(ao=1.4)
+    for x, y, k in ((-24, 36, .92), (24.4, 36, 1.14)):
+        link_copy(proto, x, y, Z_MAIN, PI / 8, k)
+        c.cyl('COL', 4.6 * k, 3.6 * k, Z_MAIN, Z_MAIN + 24 * k, 12, x, y)
+    drop(proto)
+    b = Builder('cupola')                            # 骑在拱廊坡顶上，不占走道
+    b.lathe('wall', [(2.75, 0), (2.75, 2.7), (3.0, 2.95), (3.0, 3.25), (2.3, 3.25)], 24)
+    b.lathe('gold', [(2.75, 2.2), (2.86, 2.24), (2.86, 2.46), (2.75, 2.5)], 24)
+    belvedere(b, 2.3, 3.25, 2.7, 8, rise=1.0, ribs=6, tip=.75, seg=24, lucarnes=0)
+    proto = b.build(ao=1.2)
+    for deg, k in ((210, 1.12), (170, .84), (-30, 1.12), (10, .84)):
+        a = math.radians(deg)
+        x, y = 41.5 * math.cos(a), 41.5 * math.sin(a)
+        link_copy(proto, x, y, Z_MAIN + 6.6, a, k)
+        c.cyl('COL', 2.9 * k, 2 * k, Z_MAIN + 6.7, Z_MAIN + 6.6 + 9 * k, 8, x, y)
+    drop(proto)
+
+
+def terrace(b, c, baluster, shrub):
+    """主广场台沿的矮栏杆与外侧灌木篱：把庭院和外圈分成两层（概念图 03）。正面与背面留口。"""
+    r = 46.3
+    for a0, a1 in ((FRONT + math.radians(30), FRONT + math.radians(158)), (FRONT - math.radians(158), FRONT - math.radians(30))):
+        b.lathe('white', [(r + .22, Z_MAIN + .92), (r + .28, Z_MAIN + 1.0), (r + .2, Z_MAIN + 1.12), (r - .2, Z_MAIN + 1.12),
+                          (r - .28, Z_MAIN + 1.0), (r - .22, Z_MAIN + .92), (r + .22, Z_MAIN + .92)], 48, a0, a1)
+        c.ring('COL', r - .3, r + .3, Z_MAIN - .1, Z_MAIN + 1.15, 24, a0, a1)
+        n = 84
+        for i in range(n + 1):
+            a = a0 + (a1 - a0) * i / n
+            x, y = r * math.cos(a), r * math.sin(a)
+            if i % 12:
+                link_copy(baluster, x, y, Z_MAIN, a)
+            else:
+                b.lathe('white', [(.4, 0), (.4, 1.3), (.48, 1.34), (.48, 1.46), (0, 1.5)], 8, local=Matrix.Translation((x, y, Z_MAIN)))
+        for i in range(34):                          # 台阶外的灌木篱，避开灯柱
+            a = a0 + (a1 - a0) * (i + .5) / 34
+            if min(abs((a - FRONT) / TAU * 10 - .5 - q) for q in range(-6, 7)) > .12:
+                link_copy(shrub, 50.2 * math.cos(a), 50.2 * math.sin(a), -.05, a * 5, .82 + .12 * (i % 3))
 
 
 def chamber_house(b, c):
@@ -515,9 +584,7 @@ def kiosks(c):
     b.lathe('gold', [(5.05, 5.78), (4.95, 5.8)], 48)
     b.lathe('gold', [(5.5, 6.14), (5.62, 6.16), (5.62, 6.34), (5.5, 6.36)], 48)
     b.dome('wall', 4.4, 4.9, 1.5, 40, 6, inside=True)
-    b.lathe('dome', [(5.6, 6.42), (5.32, 6.82)], 48)              # 青绿檐带，其上是白色覆顶（概念图 04）
-    b.lathe('gold', [(5.36, 6.80), (5.35, 6.88), (5.26, 6.92)], 48)
-    b.lathe('ivory', [(5.30, 6.84), (5.1, 7.1), (4.4, 7.7), (3.6, 8.15), (2.8, 8.4)], 48)
+    b.lathe('dome', [(5.6, 6.42), (5.1, 7.1), (4.4, 7.7), (3.6, 8.15), (2.8, 8.4)], 48)
     belvedere(b, 2.8, 8.3, 3.2, 8, ribs=8, tip=.8, seg=32, lucarnes=4)
     proto = b.build(ao=1.2)
     for x, y in ((-12.5, -37.5), (12.5, -37.5)):     # 中轴两侧，从庭院望去正好成为画框（概念图 04）
@@ -561,7 +628,7 @@ def gardens(b, c, shrub):
     drop(proto)
 
 
-def greenery(b, c):
+def greenery(b, c, baluster):
     tree = foliage.palm()
     foliage.palm('LOD1_palm', False)
     shrub = foliage.shrub()
@@ -615,9 +682,22 @@ def greenery(b, c):
             tall = i % 3 == 0 and abs(q) != 1
             link_copy(cypress if tall else shrub, x + ux * q * 1.35, y + uy * q * 1.35, .86, rnd.uniform(0, TAU),
                       rnd.uniform(.9, 1.15) if tall else .82)
-        if i % 3 == 1:
-            for q in (-1.6, 1.4):
-                link_copy(tree, x + ux * q, y + uy * q, .8, rnd.uniform(0, TAU), 1.15 + .12 * q)
+        if i % 3:                                    # 一高一矮成对，树高约 9～14 m
+            for q, k in ((-1.7, 1.5), (1.6, 1.12)) if i % 2 else ((-1.6, 1.2), (1.7, 1.66)):
+                link_copy(tree, x + ux * q, y + uy * q, .8, rnd.uniform(0, TAU), k * rnd.uniform(.94, 1.06))
+    # 殿后与拱廊外侧再补几株，从正面看树冠会露在屋顶之间
+    for deg, r, k in ((62, 44.6, 1.7), (118, 44.6, 1.55), (100, 43, 1.35), (80, 43, 1.5), (24, 45, 1.45), (156, 45, 1.6), (-44, 44.4, 1.5), (224, 44.4, 1.6)):
+        a = math.radians(deg)
+        x, y = r * math.cos(a), r * math.sin(a)
+        b.lathe('white', [(1.3, 0), (1.3, .5), (1.1, .5), (1.1, .4)], 16, local=Matrix.Translation((x, y, Z_MAIN)))
+        b.lathe('soil', [(1.1, .42), (0, .46)], 12, local=Matrix.Translation((x, y, Z_MAIN)))
+        link_copy(tree, x, y, Z_MAIN + .4, rnd.uniform(0, TAU), k)
+        c.cyl('COL', 1.3, 1.3, Z_MAIN - .1, Z_MAIN + .5, 8, x, y)
+    # 降落区两侧的盆栽（概念图 03 前沿）
+    for x, y in ((-15.5, -55.2), (15.5, -55.2)):
+        link_copy(pot, x, y, 0)
+        link_copy(fern, x, y, 1.45, rnd.uniform(0, TAU), 1.25)
+        c.cyl('COL', 1, 1, 0, 1.6, 10, x, y)
     # 殿前与时间屋旁的点缀
     for x, y in ((-20, 8), (20, 8), (-6.8, 8.2), (6.8, 8.2), (-14, 41), (14, 41), (17, -20)):
         big = abs(x) > 10
@@ -625,7 +705,8 @@ def greenery(b, c):
         c.cyl('COL', 1, 1, Z_MAIN, Z_MAIN + 1.6, 10, x, y)
         link_copy(round_tree if big else cypress, x, y, Z_MAIN + 1.4, rnd.uniform(0, TAU), 1 if big else .95)
     gardens(b, c, shrub)
-    for o in (tree, shrub, round_tree, pot, cypress, fern, planter, grass):
+    terrace(b, c, baluster, shrub)
+    for o in (tree, shrub, round_tree, pot, cypress, fern, planter, grass, baluster):
         drop(o)
 
 
@@ -646,7 +727,7 @@ def lamps(c):
 
 def far_look(body):
     """把全部材质并成一个哑光低模；贴图材质取其平均色。"""
-    tint = {'tile': srgb('#f1e8d8'), 'gold': srgb('#d8a63c'), 'glaze': srgb('#8fd0d2')}   # 白釉隔远看偏青，与 assets.ts 一致
+    tint = {'tile': srgb('#f1e8d8'), 'gold': srgb('#d8a63c')}
     verts, faces, colors = [], [], []
     for o in body:
         mat = o.data.materials[0].name
@@ -676,14 +757,15 @@ def build():
     b, c = Builder('lookout'), Builder('lookout')
     bowl(b, c)
     floors(b)
-    balustrade(b, c)
+    baluster = balustrade(b, c)
     palace(b, c)
     annexes(c)
+    towers(c)
     chamber_house(b, c)
     arcades(b, c)
     wings(b, c)
     kiosks(c)
-    greenery(b, c)
+    greenery(b, c, baluster)
     lamps(c)
     body = b.build(ao=1.8)
     # 从地面仰望时替换整座神殿的远景模型

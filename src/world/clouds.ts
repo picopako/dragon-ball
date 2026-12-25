@@ -9,7 +9,7 @@ import { HORIZON } from './sky';
 import type { CloudMaps } from './textures';
 
 /** 云海底面高度；贴图高度加上去后云顶约在 530 m，贴着神殿碗底。 */
-const SEA_BASE = CLOUD_Y - 66;
+const SEA_BASE = CLOUD_Y - 62;
 
 /** 塔顶脚下那层云海的底面，云顶约在 200 m，远低于观景台，俯看才像云而不是雪山。 */
 const DECK_SEA_BASE = 130;
@@ -135,7 +135,7 @@ export class Clouds {
           vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
           float near = textureLod(uSea, (w.xz + drift) / 560.0, lod).r;
           float wide = textureLod(uSea, (w.xz + drift) / 3100.0 + 0.37, 5.0).r;
-          w.y += (near * 64.0 * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0) * mix(0.3, 1.0, uWarm); // 塔下那层压平，否则俯看像雪山
+          w.y += (near * mix(64.0, 40.0, uWarm) * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0) * mix(0.3, 1.0, uWarm); // 塔下那层压平，否则俯看像雪山
           // 镜头附近压低云面，贴着云飞时不会钻进网格里
           w.y = min(w.y, uHead.y - 9.0 + dist * 0.16);
           vPos = w.xyz;
@@ -157,7 +157,12 @@ export class Clouds {
           view /= max(dist, 1.0);
           float light = near.g * mix(0.75, 1.25, wide.g);
           float open = near.b;
+          // 小一号的同类团块骑在大团上，花椰菜状的层次由它给（概念图 03）
+          vec4 fine = texture2D(uSea, p / 171.0 + 0.21, 1.6);
+          float curl = uWarm * (1.0 - smoothstep(500.0, 1500.0, dist));
           light = light * 0.72 + open * 0.36 - 0.02; // 受光与背光拉开，云海才有团块感
+          light += curl * ((fine.g - 0.42) * 0.34 + (fine.b - 0.5) * 0.30);
+          light = mix(light, smoothstep(0.10, 0.98, light), 0.7 * uWarm);
           // 神殿投在云上的影子
           vec2 fall = (vPos.xz + uSun.xz / uSun.y * (${LOOKOUT_Y.toFixed(1)} - vPos.y)) / 66.0;
           light *= mix(1.0, mix(0.42, 1.0, smoothstep(0.72, 1.25, length(fall))), uWarm);
@@ -166,7 +171,7 @@ export class Clouds {
           // 逆光看去，薄的云顶透出金边
           float back = pow(max(dot(view, normalize(uSun * vec3(1.0, 0.35, 1.0))), 0.0), 3.0);
           col += vec3(0.95, 0.66, 0.34) * back * smoothstep(0.45, 0.85, near.r) * (1.0 - near.g) * 0.5;
-          col = mix(col, vec3(1.02, 0.90, 0.70), smoothstep(700.0, 3000.0, dist) * 0.45);
+          col = mix(col, vec3(1.02, 0.90, 0.70), smoothstep(900.0, 3400.0, dist) * 0.30);
           col = mix(col, HAZE, smoothstep(2600.0, 4800.0, dist));
           col = mix(col, vec3(1.15, 1.13, 1.08), uWhite * smoothstep(0.0, 70.0, dist));
           // 塔顶看下去，云谷处露出蓝色大地（概念图 02）
@@ -233,11 +238,11 @@ export class Clouds {
           k /= k.x + k.y + k.z;
           float light = side * k.x + (vSun.y > 0.0 ? a.b : b.b) * k.y + (vSun.z > 0.0 ? b.r : b.g) * k.z;
           light = light * 0.86 + a.b * 0.16;
-          light = smoothstep(0.10, 1.02, light);
+          light = smoothstep(mix(0.10, 0.20, uWarm), 1.02, light);
           // 积云的暗面映着天光，偏淡蓝紫；受光面是奶油白（概念图 02）
-          vec3 col = mix(uWarm > 0.5 ? vec3(0.62, 0.50, 0.50) : vec3(0.44, 0.50, 0.68), vec3(1.0, 0.80, 0.56), smoothstep(0.0, 0.5, light));
+          vec3 col = mix(uWarm > 0.5 ? vec3(0.47, 0.355, 0.27) : vec3(0.44, 0.50, 0.68), mix(vec3(1.0, 0.80, 0.56), vec3(0.98, 0.72, 0.42), uWarm), smoothstep(0.0, 0.5, light));
           col = mix(col, LIGHT, smoothstep(0.3, 0.95, light));
-          if (uWarm > 0.5) col *= vec3(1.05, 0.99, 0.86);
+          if (uWarm > 0.5) col *= vec3(1.04, 0.95, 0.76);
           // 光穿过薄处：逆光时整圈透亮，侧光时朝阳一侧的边缘也泛出暖色
           float back = pow(max(-vSun.z, 0.0), 1.5) + 0.35 * side * k.x;
           col += vec3(1.25, 0.98, 0.66) * back * (1.0 - smoothstep(0.25, 0.95, a.a)) * 0.75;
@@ -254,10 +259,10 @@ export class Clouds {
     const rnd = seeded(17);
     return Array.from({ length: count }, (_, i): Puff => {
       const kind = i % 6, a = i * 2.39996 + rnd() * 0.9;
-      const u = i / count, out = 95 + 2100 * u ** 1.5 + rnd() * 60;
+      const u = i / count, out = 100 + 1700 * u ** 1.35 + rnd() * 60;
       const [d, size, y, alpha] = kind === 0 ? [2000 + rnd() * 2100, 200 + rnd() * 330, SEA_BASE + 84, 1]
         : kind === 1 && u < 0.5 ? [84 + rnd() * 60, 40 + rnd() * 34, 508 + rnd() * 30, 0.85]
-          : [out, 66 + out * 0.13 + rnd() * 60, SEA_BASE + 58 + rnd() * 34, 1];
+          : [out, 92 + out * 0.15 + rnd() * 70, SEA_BASE + 30 + rnd() * 36, 1];
       return { x: Math.cos(a) * d, y, z: Math.sin(a) * d, size, cell: Math.floor(rnd() * 16), alpha, high: 0 };
     });
   }

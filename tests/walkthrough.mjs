@@ -134,9 +134,9 @@ try {
   await run(() => { window.__t.walkTo(31.5, 9, 8, 0.1); window.__t.step(2); });
   check('穿过光门进入纯白空间', await run(() => window.__game.game.inVoid && window.__game.hud.isDone('chamber')));
   await shot('14-void-inside');
-  await run(() => { const o = 8000; window.__t.walkTo(o, 5, 12); });
+  await run(() => { const o = 8000; window.__t.walkTo(o, 9.5, 12); });
   at = await run(() => window.__t.at());
-  check('可走出起居殿到方砖地面', at[2] > 4 && Math.abs(at[1]) < 0.1, `${at}`);
+  check('可走出起居殿到方砖地面', at[2] > 8 && Math.abs(at[1]) < 0.1, `${at}`);
   await run(() => { window.__t.walkTo(8007, 24, 12); window.__game.game.walker.yaw = 0.25; window.__t.step(0.2); });
   await shot('15-void-outside');
   await run(() => { window.__game.game.walker.yaw = Math.PI; window.__t.step(0.2); });

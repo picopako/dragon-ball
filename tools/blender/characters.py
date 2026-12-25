@@ -22,21 +22,23 @@ def kid_shape(x, y, z):
     return x * 1.04 * side, y * (1 - .10 * k ** 2) - .05 * k * front, z * (.98 if z > 0 else .97)
 
 
-def kid_face(e, f, m, z, r, iris='#17120f', brow='#17120f', skin_line='#8a4a2c', open_mouth=True):
-    """大眼、粗眉、咧嘴笑。e 画眼睛（用来眨眼），m 画嘴（说话时开合），f 画其余五官。"""
+def kid_face(e, f, m, z, r, iris='#17120f', brow='#17120f', skin_line='#8a4a2c', open_mouth=True, gap=0.0):
+    """大眼、粗眉、咧嘴笑。e 画眼睛（用来眨眼），m 画嘴（说话时开合），f 画其余五官。
+    gap：双眼各向外移的距离（以头半径 r 为单位）。"""
+    out = lambda pts, s: mirror([(px + r * gap, *rest) for px, *rest in pts], s)
     for s in (-1, 1):
-        x = s * r * .40
+        x = s * r * (.40 + gap)
         # 闭眼的弧线画在头上，平时被眼睛盖住，眨眼时露出来
-        f.stroke(mirror([(r * .22, z - r * .06, r * .015), (r * .32, z - r * .115, r * .032), (r * .48, z - r * .115, r * .032), (r * .58, z - r * .06, r * .015)], s), '#17120f', .0006)
+        f.stroke(out([(r * .22, z - r * .06, r * .015), (r * .32, z - r * .115, r * .032), (r * .48, z - r * .115, r * .032), (r * .58, z - r * .06, r * .015)], s), '#17120f', .0006)
         e.oval(x, z - r * .06, r * .215, r * .315, '#17120f', .0015)                     # 眼眶线
         e.oval(x, z - r * .07, r * .185, r * .285, '#ffffff', .003)
         e.oval(x - s * r * .035, z - r * .07, r * .115, r * .205, iris, .0045)
         e.oval(x - s * r * .035 + r * .035, z + r * .035, r * .04, r * .06, '#ffffff', .006)
-        e.stroke(mirror([(r * .20, z + r * .10, r * .012), (r * .29, z + r * .215, r * .03), (r * .43, z + r * .245, r * .038),
+        e.stroke(out([(r * .20, z + r * .10, r * .012), (r * .29, z + r * .215, r * .03), (r * .43, z + r * .245, r * .038),
                          (r * .57, z + r * .15, r * .03), (r * .65, z + r * .04, r * .008)], s), '#17120f', .005)
-        f.stroke(mirror([(r * .16, z + r * .385, r * .04), (r * .33, z + r * .475, r * .06), (r * .52, z + r * .49, r * .05),
+        f.stroke(out([(r * .16, z + r * .385, r * .04), (r * .33, z + r * .475, r * .06), (r * .52, z + r * .49, r * .05),
                          (r * .69, z + r * .39, r * .01)], s), brow, .004)
-        f.stroke(mirror([(r * .56, z - r * .43, r * .006), (r * .62, z - r * .36, r * .012), (r * .64, z - r * .28, r * .004)], s), skin_line, .002)
+        f.stroke(out([(r * .56, z - r * .43, r * .006), (r * .62, z - r * .36, r * .012), (r * .64, z - r * .28, r * .004)], s), skin_line, .002)
     if open_mouth:
         w, top, deep = r * .40, z - r * .47, r * .33
         out = [(w * math.cos(PI + PI * i / 14), top + deep * math.sin(PI + PI * i / 14)) for i in range(15)]
@@ -146,6 +148,13 @@ def goku():
             ((-.06, .12, z - .11), (-.10, .22, z - .235), .060, (0, .03, 0)), ((.06, .12, z - .11), (.09, .23, z - .23), .060, (0, .03, 0)), ((0, .13, z - .11), (0, .24, z - .255), .062, (0, .03, 0))):
         side = Vector(tip) - Vector(base)
         lock(h, base, tip, w, H, bend, .62, (0, -1, 0) if abs(side.y) < .2 else (0, 0, 1), 12)
+    # 主发束根部再叠一层粗细不一的小发束，剪影才不像一整块
+    for base, tip, w, bend in (
+            ((-.09, -.03, z + .15), (-.37, -.03, z + .345), .040, (-.03, 0, -.03)), ((-.15, .0, z + .02), (-.40, -.01, z + .005), .030, (-.01, 0, -.03)),
+            ((-.03, -.03, z + .17), (-.085, -.05, z + .465), .046, (-.045, 0, .02)), ((.03, -.03, z + .17), (.175, -.04, z + .47), .036, (-.03, 0, .04)),
+            ((.10, -.03, z + .14), (.375, -.03, z + .39), .042, (.02, 0, -.02)), ((.15, .0, z + .03), (.42, -.01, z + .045), .032, (.02, 0, -.03)),
+            ((-.12, .05, z - .06), (-.32, .06, z - .15), .034, (-.02, 0, -.02)), ((.12, .05, z - .06), (.33, .06, z - .125), .036, (.02, 0, -.02))):
+        lock(h, base, tip, w, '#37343f', bend, .5, (0, -1, 0), 10)
     for x0, x1, dz, w in ((-.125, -.165, -.015, .036), (-.075, -.095, .035, .040), (-.02, -.03, .015, .044), (.045, .055, .045, .040), (.10, .135, .005, .038)):
         top = z + r * .80
         lock(h, (x0 * .8, -.115, top), (x1, -.205 + abs(x1) * .32, z + r * .30 + dz), w, H, (0, -.055, .02), .4)
@@ -182,6 +191,10 @@ def upa():
     for i in range(30):                           # 下摆流苏
         w = TAU * i / 30
         lock(b, (.178 * math.cos(w), .158 * math.sin(w), .302), (.196 * math.cos(w + .03), .176 * math.sin(w + .03), .222 + .012 * (i % 2)), .015, L, thick=.5,
+             front=(math.cos(w), math.sin(w), 0), seg=6)
+    for i in range(22):                           # 上层短流苏，与下摆错开半格
+        w = TAU * (i + .5) / 22
+        lock(b, (.170 * math.cos(w), .150 * math.sin(w), .335), (.193 * math.cos(w - .04), .173 * math.sin(w - .04), .268 + .016 * (i % 3)), .013, L2, thick=.4,
              front=(math.cos(w), math.sin(w), 0), seg=6)
     band(b, tree, [(-PI / 2 + TAU * i / 12, .345) for i in range(13)], .022, '#b5482c', .004)
     for i in range(24):
@@ -227,7 +240,7 @@ def upa():
     # ---- 头 ----
     z, r = .935, .200
     head = tree_of(skull(h, (0, 0, z), r, S, kid_shape))
-    kid_face(Face(e, head), Face(h, head), Face(mo, head), z, r, skin_line='#7c4526')
+    kid_face(Face(e, head), Face(h, head), Face(mo, head), z, r, skin_line='#7c4526', gap=.03)
     h.ball('paint', (0, -r * 1.0, z - r * .27), (.014, .010, .010), 10, 8, color=S)
     for s in (-1, 1):
         Face(h, head).oval(s * r * .62, z - r * .42, r * .13, r * .075, '#d4814f', .0015)          # 腮红
