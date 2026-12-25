@@ -151,6 +151,7 @@ RAW=1 npm run models -- tower       # 另存未压缩版供检查，不影响发
 ## 目录结构
 
 - `docs/concepts/`：场景概念图与美术风格参考
+- `docs/BLENDER_HANDOVER.md`：建模管线移交文档，接手改模型先读它
 - `tools/blender/`：建模脚本
 - `public/models/`：生成的 GLB
 - `src/core/`：渲染循环、输入、布局常量、画质分档与降档、统计、基准模式
