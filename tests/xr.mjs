@@ -141,9 +141,9 @@ try {
     feed(11.1, 1200);
     const calm = governor.level;
     feed(20, 700);
-    return { calm, level: governor.level, sheets: [before.sheets, engine.quality.now.sheets], cumulus: [before.cumulus, engine.quality.now.cumulus] };
+    return { calm, level: governor.level, puffs: [before.puffs, engine.quality.now.puffs] };
   });
-  check('持续掉帧时自动降档，正常时不降', steps.calm === 0 && steps.level >= 2 && steps.sheets[1] < steps.sheets[0], JSON.stringify(steps));
+  check('持续掉帧时自动降档，正常时不降', steps.calm === 0 && steps.level >= 2 && steps.puffs[1] < steps.puffs[0], JSON.stringify(steps));
 
   await run(() => window.__device.activeSession.end());
   check('退出后恢复网页画面', await wait(() => !window.__game.xr.active && window.__game.engine.camera.aspect === 2));

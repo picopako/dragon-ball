@@ -87,7 +87,7 @@ export class Materials {
 
   private leaf(map: Texture) {
     const m = new MeshLambertMaterial({ map, vertexColors: true, side: DoubleSide, alphaTest: 0.42, envMapIntensity: 1.1 });
-    m.alphaToCoverage = this.tier.msaa;
+    m.alphaToCoverage = this.tier.msaa && !this.tier.post;
     m.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', LEAF_NORMAL);
     };

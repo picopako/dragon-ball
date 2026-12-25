@@ -204,7 +204,7 @@ def plaster(n=512):
     ridge = 1 - np.abs(fbm(n, 3, 6, rng, .6) - .5) * 2
     crack = step(.985, .999, ridge) * step(.56, .7, fbm(n, 4, 3, rng))
     col = mix(rgb('#f2ece1'), rgb('#ffffff'), step(.28, .62, f))
-    col = mix(col, rgb('#efe2cb'), step(.55, .78, g) * .45)
+    col = mix(col, rgb('#efe2cb'), step(.55, .78, g) * .28)
     col = mix(col, rgb('#b5a894'), crack * .55)
     h = f * 3 + g * 1.6 - crack * 1.6
     return col, normal_map(h, .55), np.clip(.62 + .3 * g, 0, 1)

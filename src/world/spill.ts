@@ -36,7 +36,7 @@ export function lightSpill({ position, heading }: Anchor) {
         vec2 uv = clamp(vUv, 0.0, 1.0);
         float x = abs(uv.x - 0.5) * 2.0, a;
         if (vKind < 0.5) a = pow(1.0 - uv.y, 1.7) * (1.0 - smoothstep(0.35, 1.0, x)) * 1.1;
-        else if (vKind < 1.5) { float r = length((uv - vec2(0.5, 0.42)) * vec2(1.0, 0.9)) * 2.0; a = pow(max(1.0 - r, 0.0), 2.2) * 0.9; }
+        else if (vKind < 1.5) { float r = length((uv - vec2(0.5, 0.42)) * vec2(1.0, 0.9)) * 2.0; a = pow(max(1.0 - r, 0.0), 2.6) * 0.42; }
         else a = pow(1.0 - uv.y, 1.4) * smoothstep(0.0, 0.25, uv.x) * (1.0 - smoothstep(0.7, 1.0, uv.x)) * 0.16;
         gl_FragColor = vec4(vec3(1.0, 0.93, 0.76) * a, 1.0);
         #include <tonemapping_fragment>

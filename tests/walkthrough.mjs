@@ -206,7 +206,7 @@ try {
     input.trigger('nimbus'); window.__t.step(2);
   });
   at = await run(() => window.__t.at());
-  check('降落在观景台', await run(() => window.__game.game.mode === 'walk') && Math.abs(at[1] - 300) < 0.1, `${at}`);
+  check('降落在观景台', await run(() => window.__game.game.mode === 'walk') && at[1] > 299.9 && at[1] < 300.6 /* 地面或中央水坛的台阶 */, `${at}`);
   await run(() => {
     window.__t.walkTo(1.9, 7.6, 8);
     const { game, input, world } = window.__game;

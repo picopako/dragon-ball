@@ -62,8 +62,8 @@ def quarters(b, c):
     belvedere(b, 5.2, h + 2.5, 3.2, 12, 'white', rise=.9, ribs=8, tip=1.1, seg=48, lucarnes=4)
     for i in range(4):
         a = PI / 4 + PI / 2 * i
-        b.lathe('white', [(1.7, h + 1.95), (1.7, h + 2.3), (1.5, h + 2.6)], 20, local=Matrix.Translation((6.3 * math.cos(a), 6.3 * math.sin(a), 0)))
-        belvedere(b, 1.35, h + 2.5, 1.8, 6, 'white', ribs=0, tip=.5, seg=20, lucarnes=0, x=6.3 * math.cos(a), y=6.3 * math.sin(a))
+        b.lathe('white', [(1.7, h + 2.5), (1.7, h + 2.7), (1.5, h + 2.9)], 20, local=Matrix.Translation((5.3 * math.cos(a), 5.3 * math.sin(a), 0)))
+        belvedere(b, 1.35, h + 2.8, 1.8, 6, 'white', ribs=0, tip=.5, seg=20, lucarnes=0, x=5.3 * math.cos(a), y=5.3 * math.sin(a))
     for i in range(3):
         a = FRONT + (i - 1) * .72
         b.ball('blue', ((r + .05) * math.cos(a), (r + .05) * math.sin(a), 5.35), (.32, .32, .32), 12, 8)

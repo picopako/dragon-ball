@@ -9,10 +9,11 @@ export const TONE_MAPPING = ACESFilmicToneMapping;
 export const EXPOSURE = 0.86;
 
 /**
- * High 档唯一的全屏 pass，一次绘制完成四件事：
+ * High 档唯一的全屏 pass，一次绘制完成五件事：
  *  - 泛光：场景缩到 1/4 边长后生成 mipmap，各级就是逐级模糊，直接取几级相加，不需要模糊 pass
  *    （整屏生成 mipmap 在双眼分辨率下要 2 ms，先缩小几乎免费）；
  *  - 墨线：对深度缓冲求二阶差分，只在轮廓与折角处出线，平面上恒为零（对应概念图的动画描边）；
+ *  - 抗锯齿（FXAA）：多重采样的离屏目标在双眼分辨率下要多花近 5 ms；
  *  - 色调映射与极轻的暗角。
  */
 export class Post {
@@ -58,8 +59,22 @@ export class Post {
           return 0.25 * (textureLod(uGlow, vUv + vec2(r.x, r.y), level).rgb + textureLod(uGlow, vUv + vec2(-r.x, r.y), level).rgb
                        + textureLod(uGlow, vUv + vec2(r.x, -r.y), level).rgb + textureLod(uGlow, vUv - r, level).rgb);
         }
+        vec3 tap(vec2 o) { return textureLod(uColor, vUv + o * uTexel, 0.0).rgb; }
+        float luma(vec3 c) { float l = dot(c, vec3(0.3, 0.59, 0.11)); return l / (1.0 + l); }
+        vec3 smoothed() {
+          vec3 m = tap(vec2(0.0));
+          float lm = luma(m), a = luma(tap(vec2(-1.0, -1.0))), b = luma(tap(vec2(1.0, -1.0))), c = luma(tap(vec2(-1.0, 1.0))), d = luma(tap(vec2(1.0)));
+          float lo = min(lm, min(min(a, b), min(c, d))), hi = max(lm, max(max(a, b), max(c, d)));
+          if (hi - lo < max(0.02, hi * 0.08)) return m;
+          vec2 dir = vec2((c + d) - (a + b), (a + c) - (b + d));
+          dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + max((a + b + c + d) * 0.03, 0.008)), -6.0, 6.0);
+          vec3 near = 0.5 * (tap(dir * -0.1667) + tap(dir * 0.1667));
+          vec3 wide = near * 0.5 + 0.25 * (tap(dir * -0.5) + tap(dir * 0.5));
+          float l = luma(wide);
+          return l < lo || l > hi ? near : wide;
+        }
         void main() {
-          vec3 col = textureLod(uColor, vUv, 0.0).rgb;
+          vec3 col = smoothed();
           #ifdef INK
           float c = inv(vec2(0.0)), z = 1.0 / c;
           float w = clamp(26.0 / z, 0.75, 1.35);

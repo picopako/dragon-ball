@@ -9,6 +9,7 @@ const BUDGET = { frame: 1000 / 90, cpu: 4, calls: 200, triangles: 1_200_000, tex
 const RUNS = [
   { name: '网页 High 1920x1080', query: 'quality=high', width: 1920, height: 1080 },
   { name: '模拟双眼 High 2x1920x1920', query: 'quality=high&stereo', width: 3840, height: 1920 },
+  { name: '模拟双眼 High 头显路径 2x1920x1920', query: 'quality=high&stereo&tweak=post:0', width: 3840, height: 1920 },
   { name: '模拟双眼 Medium 2x1728x1728', query: 'quality=medium&stereo', width: 3456, height: 1728 },
   { name: '模拟双眼 Low 2x1555x1555', query: 'quality=low&stereo', width: 3110, height: 1555 },
 ];
