@@ -1,4 +1,5 @@
 // 任意机位截图，调试用：node tests/zoom.mjs 名称 区域 ex,ey,ez tx,ty,tz [fov] [画质]，可一次给多组，用 -- 分隔
+// 角色近景：区域写 @角色（goku / upa / korin / kami），eye 写 方位角度,眼高,距离，tx 写注视高度；0 度为正面
 import { fileURLToPath } from 'node:url';
 import { open } from './browser.mjs';
 const shots = fileURLToPath(new URL('./shots/', import.meta.url));
@@ -16,11 +17,29 @@ try {
         const { engine, world } = window.__game, { camera } = engine;
         engine.renderer.setAnimationLoop(null);
         document.querySelector('#hud').style.display = 'none';
+        let actor = null;
+        const time = 40.5;
+        if (region[0] === '@') {
+          const id = region.slice(1), { nimbus } = window.__game.game;
+          actor = id === 'goku' ? nimbus.rider : world[id];
+          if (id === 'goku') {
+            nimbus.position.copy(world.upa.root.position).add({ x: -2.6, y: 0.75, z: 1.2 });
+            nimbus.root.visible = actor.root.visible = true;
+            nimbus.yaw = Math.PI;
+          }
+          region = { goku: 'ground', upa: 'ground', korin: 'tower', kami: 'lookout' }[id];
+          const [angle, up, far] = eye.split(',').map(Number), a = angle * Math.PI / 180;
+          if (id === 'goku') nimbus.pose(1 / 60, time);
+          actor.root.updateWorldMatrix(true, false);
+          const p = actor.root.getWorldPosition(camera.position.clone());
+          eye = [p.x + Math.sin(a) * far, p.y + up, p.z + Math.cos(a) * far].join();
+          target = [p.x, p.y + Number(target), p.z].join();
+        }
         camera.fov = +fov; camera.near = 0.1; camera.updateProjectionMatrix();
         camera.position.set(...eye.split(',').map(Number)); camera.lookAt(...target.split(',').map(Number)); camera.updateMatrixWorld();
         world.setRegion(region, true);
         const seen = { position: camera.position, forward: camera.getWorldDirection(camera.position.clone()), halfAngle: 1 };
-        for (let i = 0; i < 2; i++) { world.update(1 / 60, 40, seen, camera.position); engine.draw(); }
+        for (let i = 0; i < 2; i++) { world.update(1 / 60, time, seen, camera.position); if (actor) actor.root.rotation.y = 0; engine.draw(); }
       }, [region, eye, target, fov]);
       await page.screenshot({ path: `${shots}zoom-${name}.png` });
     }

@@ -1,25 +1,44 @@
-import { Group, Mesh, Object3D, Vector3 } from 'three';
+import { BackSide, Group, Mesh, Object3D, ShaderMaterial, Vector3 } from 'three';
 import { damp, wrapAngle } from '../core/math';
 
-/** 低模角色：呼吸起伏、挥手、摆尾与转身。节点命名见 tools/blender/characters.py。 */
+/** 描边：沿法线外扩的背面。线宽随距离增长，远近看都是一条细线。 */
+const OUTLINE = new ShaderMaterial({
+  side: BackSide,
+  vertexShader: /* glsl */ `
+    void main() {
+      vec4 p = modelViewMatrix * vec4(position, 1.0);
+      p.xyz += normalize(normalMatrix * normal) * clamp(-p.z * 0.0011, 0.0016, 0.016);
+      gl_Position = projectionMatrix * p;
+    }`,
+  fragmentShader: 'void main() { gl_FragColor = vec4(0.035, 0.022, 0.018, 1.0); }',
+});
+
+/**
+ * 角色：没有骨骼，靠部件绕枢轴转动。部件约定见 tools/blender/characters.py：
+ * _body 根部件，_head / _eyes / _arm（挥手）/ _armb（另一只手）/ _tail / _sash 都可缺省。
+ */
 export class Actor {
   readonly root = new Group();
   /** 目标朝向（绕 Y，0 表示面向 +Z）。 */
   heading = 0;
   waving = 0;
-  private readonly arm?: Object3D;
-  private readonly tail?: Object3D;
-  private readonly model: Group;
+  private readonly parts: Partial<Record<'body' | 'head' | 'eyes' | 'arm' | 'armb' | 'tail' | 'sash', Object3D>> = {};
   private wave = 0;
 
-  constructor(model: Group, readonly height: number, private readonly phase = 0) {
-    this.model = model;
+  constructor(model: Group, readonly height: number, private readonly phase = 0, outline = true) {
     this.root.add(model);
+    const meshes: Mesh[] = [];
     model.traverse((o) => {
-      if (o instanceof Mesh) o.castShadow = true;
+      if (o instanceof Mesh) meshes.push(o);
+      else {
+        const part = /_(body|head|eyes|armb|arm|tail|sash)$/.exec(o.name)?.[1];
+        if (part) this.parts[part as keyof typeof this.parts] = o;
+      }
     });
-    this.arm = model.children.find((o) => o.name.endsWith('_arm'));
-    this.tail = model.children.find((o) => o.name.endsWith('_tail'));
+    for (const mesh of meshes) {
+      mesh.castShadow = mesh.receiveShadow = true;
+      if (outline && mesh.parent !== this.parts.eyes) mesh.add(new Mesh(mesh.geometry, OUTLINE));
+    }
   }
 
   place(position: Vector3, heading: number, scale = 1) {
@@ -39,10 +58,20 @@ export class Actor {
 
   update(dt: number, time: number) {
     const t = time + this.phase;
-    this.model.scale.y = 1 + Math.sin(t * 2.1) * 0.008;
+    const { body, head, eyes, arm, armb, tail, sash } = this.parts;
+    const breath = Math.sin(t * 2.1);
     this.root.rotation.y += wrapAngle(this.heading - this.root.rotation.y) * damp(4, dt);
     this.wave += (this.waving - this.wave) * damp(5, dt);
-    if (this.arm) this.arm.rotation.z = this.wave * (0.12 + Math.sin(t * 7) * 0.32);
-    if (this.tail) this.tail.rotation.set(Math.sin(t * 1.3) * 0.08, Math.sin(t * 1.9) * 0.28, 0);
+    body?.scale.set(1 + breath * 0.006, 1 + breath * 0.010, 1 + breath * 0.012);
+    // 头比胸口慢半拍，偶尔歪一下
+    head?.rotation.set(Math.sin(t * 2.1 - 0.7) * 0.018, Math.sin(t * 0.37) * 0.10, Math.sin(t * 0.53 + 1) * 0.045);
+    // 每 3.7 秒眨一次眼，历时约 0.16 秒
+    const blink = Math.abs(((t % 3.7) - 0.08) / 0.08);
+    if (eyes) eyes.scale.y = blink < 1 ? 0.08 + 0.92 * blink : 1;
+    // 哪只手挥取决于模型（卡林仙人右手拄杖），转向按枢轴所在的一侧取反
+    if (arm) arm.rotation.z = -Math.sign(arm.position.x) * (breath * 0.02 + this.wave * (0.12 + Math.sin(t * 7) * 0.28));
+    if (armb) armb.rotation.set(breath * 0.03, 0, -breath * 0.025);
+    if (tail) tail.rotation.set(Math.sin(t * 1.3) * 0.10, Math.sin(t * 1.9) * 0.30, 0);
+    if (sash) sash.rotation.set(-0.10 + Math.sin(t * 2.6) * 0.12, 0, Math.sin(t * 1.7) * 0.14);
   }
 }

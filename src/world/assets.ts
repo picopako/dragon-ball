@@ -32,6 +32,12 @@ export interface Stage {
 /** 叶片面片用自定义法线表示整团树冠的朝向，正反面不应翻转。 */
 const LEAF_NORMAL = ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0');
 
+/** 明暗交界收窄成一条软边，亮面与暗面各自平整。 */
+const TOON_LIGHT = ShaderChunk.lights_lambert_pars_fragment.replace(
+  'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
+  'float dotNL = 0.80 * smoothstep( 0.02, 0.16, dot( geometryNormal, directLight.direction ) );',
+);
+
 /**
  * 全场景共用的材质表。模型文件只带材质名，贴图统一来自 materials.glb。
  * 分档：High 为 PBR（反照率 + 法线 + 粗糙度 + 天光反射）；Medium 为 Lambert + 反照率 + 法线；
@@ -70,6 +76,7 @@ export class Materials {
     // 发光体颜色直接来自顶点色，不参与光照；乘到 1 以上才能触发泛光
     if (s.name === 'glow') return new MeshBasicMaterial({ vertexColors: true, fog: true, color: new Color(2.2, 2.0, 1.7) });
     if (s.name === 'crystal') return new MeshStandardMaterial({ color: '#a9d4f2', roughness: 0.04, envMap: this.environment, envMapIntensity: 0.9, transparent: true, opacity: 0.13, depthWrite: false });
+    if (s.name === 'toon') return this.toon();
     const { surface } = this.tier;
     const t = this.library.get(s.name);
     if (s.name === 'leaf') return this.leaf(t!.map!);
@@ -83,6 +90,15 @@ export class Materials {
     if (surface === 2) return new MeshStandardMaterial({ vertexColors: true, map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap });
     if (surface === 1) return new MeshLambertMaterial({ vertexColors: true, map: t.map, normalMap: t.normalMap });
     return new MeshLambertMaterial({ vertexColors: true, ...(s.name === 'tile' ? { map: t.map } : { color: average(t.map!) }) });
+  }
+
+  /** 角色：两段式赛璐珞明暗，天光仍走环境贴图，所以和场景在同一光照里。 */
+  private toon() {
+    const m = new MeshLambertMaterial({ vertexColors: true });
+    m.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', TOON_LIGHT);
+    };
+    return m;
   }
 
   private leaf(map: Texture) {

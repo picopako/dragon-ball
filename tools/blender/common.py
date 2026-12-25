@@ -70,6 +70,7 @@ PALETTE = {
     'cloud': ('#ffffff', 1, 0, {}),
     'ground': ('#ffffff', 1, 0, {}),
     'crystal': ('#e4f3ff', .05, 0, {'alpha': .2}),
+    'toon': ('#ffffff', .85, 0, {}),        # 角色专用：赛璐珞明暗 + 描边
     'cloth': ('#ffffff', .9, 0, {'double': True}),
 }
 
