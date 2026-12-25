@@ -1,23 +1,13 @@
 // 真实浏览器走查：用系统 Chrome 打开 dist/，按玩家动线逐段验证并截图到 tests/shots/。
 // 用法: npm run build && npm test      （可用 CHROME=/path/to/chrome 指定浏览器）
 import { mkdir } from 'node:fs/promises';
-import { chromium } from 'playwright-core';
-import { preview } from 'vite';
+import { fileURLToPath } from 'node:url';
+import { checker, open } from './browser.mjs';
 
-const shots = new URL('./shots/', import.meta.url).pathname;
+const shots = fileURLToPath(new URL('./shots/', import.meta.url));
 await mkdir(shots, { recursive: true });
-const server = await preview({ preview: { port: 4199, strictPort: false, host: '127.0.0.1' }, logLevel: 'error' });
-const url = server.resolvedUrls.local[0];
-const browser = await chromium.launch({
-  ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
-  headless: true,
-  args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'],
-});
-let failed = 0;
-const check = (name, ok, detail = '') => {
-  if (!ok) failed++;
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail === '' ? '' : `  (${detail})`}`);
-};
+const { browser, url, close } = await open();
+const { check, finish } = checker();
 
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -294,11 +284,8 @@ try {
   check('触屏端可启动并显示按钮', await mobile.evaluate(() => !document.querySelector('.pad').hidden));
   await mobile.screenshot({ path: `${shots}23-mobile.png` });
 } catch (error) {
-  failed++;
-  console.error(error);
+  check(String(error).slice(0, 400), false);
 } finally {
-  await browser.close();
-  await server.close();
+  await close();
 }
-console.log(failed ? `\n${failed} 项未通过` : '\n全部通过');
-process.exit(failed ? 1 : 0);
+finish();

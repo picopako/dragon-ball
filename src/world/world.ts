@@ -86,6 +86,11 @@ export class World {
     return group;
   }
 
+  /** 阴影贴图占用的显存。 */
+  get shadowBytes() {
+    return this.tier.shadow ** 2 * 4;
+  }
+
   setRegion(region: Region, force = false) {
     if (region === this.region && !force) return;
     this.region = region;

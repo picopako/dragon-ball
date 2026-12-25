@@ -4,7 +4,11 @@ import { BUDGET } from './quality';
 const SIZE = 180;
 
 export interface PerfReport {
-  fps: number; ms: number; p95: number; logic: number; cpu: number; gpu: number | null; calls: number; triangles: number;
+  fps: number; ms: number; p95: number;
+  /** 单帧完整耗时（CPU + 等待 GPU 画完），仅 sync 模式有值。 */
+  cost: number; costP95: number;
+  /** calls / triangles 取统计窗口内的最大值。 */
+  logic: number; cpu: number; gpu: number | null; calls: number; triangles: number;
   textures: number; slow: number;
 }
 
@@ -14,6 +18,12 @@ export class Perf {
   private readonly logics: number[] = [];
   private readonly cpus: number[] = [];
   private readonly gpus: number[] = [];
+  private readonly costs: number[] = [];
+  private readonly calls: number[] = [];
+  private readonly triangles: number[] = [];
+  private readonly pixel = new Uint8Array(4);
+  /** 每帧等 GPU 完成再计时，只用于 benchmark；正常运行会拖慢流水线。 */
+  sync = false;
   private last = 0;
   private begun = 0;
   private logic = 0;
@@ -36,6 +46,7 @@ export class Perf {
   }
 
   reset() {
+    this.costs.length = this.calls.length = this.triangles.length = 0;
     this.frames.length = this.logics.length = this.cpus.length = this.gpus.length = 0;
     this.last = 0;
   }
@@ -59,6 +70,13 @@ export class Perf {
   end() {
     this.push(this.logics, this.logic);
     this.push(this.cpus, performance.now() - this.begun);
+    this.push(this.calls, this.renderer.info.render.calls);
+    this.push(this.triangles, this.renderer.info.render.triangles);
+    if (this.sync) {
+      const { gl } = this;
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.pixel);
+      this.push(this.costs, performance.now() - this.begun);
+    }
     if (!this.timer) return;
     if (this.query) {
       this.gl.endQuery(this.timer.TIME_ELAPSED_EXT);
@@ -77,13 +95,13 @@ export class Perf {
 
   report(): PerfReport {
     const mean = (a: number[]) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
-    const sorted = [...this.frames].sort((a, b) => a - b);
-    const { render, memory } = this.renderer.info;
+    const p95 = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length * 0.95)] ?? 0;
+    const { memory } = this.renderer.info;
     const ms = mean(this.frames);
     return {
-      fps: ms ? 1000 / ms : 0, ms, p95: sorted[Math.floor(sorted.length * 0.95)] ?? 0,
+      fps: ms ? 1000 / ms : 0, ms, p95: p95(this.frames), cost: mean(this.costs), costP95: p95(this.costs),
       logic: mean(this.logics), cpu: mean(this.cpus), gpu: this.gpus.length ? mean(this.gpus) : null,
-      calls: render.calls, triangles: render.triangles, textures: memory.textures,
+      calls: Math.max(0, ...this.calls), triangles: Math.max(0, ...this.triangles), textures: memory.textures,
       slow: this.frames.filter((v) => v >= 50).length,
     };
   }

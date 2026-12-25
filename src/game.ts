@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { CLOUD_Y, DEBUG, LOOKOUT_Y, REDUCED_MOTION, TOUCH } from './core/config';
+import { CLOUD_Y, LOOKOUT_Y, REDUCED_MOTION, TOUCH } from './core/config';
 import type { Engine } from './core/engine';
 import type { Input } from './core/input';
 import { clamp, damp, lookDir, smoothstep, wrapAngle } from './core/math';
@@ -11,6 +11,7 @@ import { DIALOGUE, KORIN_HAIL, NPC_NAMES, type NpcId } from './story';
 import type { Hud } from './ui/hud';
 import type { Actor } from './world/actor';
 import type { View, World } from './world/world';
+import type { Immersive } from './xr/immersive';
 
 /** title 开场 → ascent 导轨升空 → walk 步行 ⇄ ride 骑云（summon 为召唤途中） */
 export type Mode = 'title' | 'ascent' | 'walk' | 'summon' | 'ride';
@@ -37,6 +38,11 @@ export class Game {
   private summonT = 0;
   private insideSeconds = 0;
   private lockedOnce = false;
+  private statsAt = 0;
+  /** 头显会话；未进入全空间时 active 为 false。 */
+  xr: Immersive | null = null;
+  /** 按头显的宽视野裁剪（基准测试模拟双眼时使用）。 */
+  wide = false;
 
   constructor(
     private readonly engine: Engine, private readonly world: World, readonly nimbus: Nimbus,
@@ -52,6 +58,37 @@ export class Game {
   /** 传送与过渡期间的停顿不计入降档判断。 */
   get busy() {
     return !!this.flash || this.mode === 'title';
+  }
+
+  private get immersive() {
+    return !!this.xr?.active;
+  }
+
+  /** 基准测试：直接进入骑乘，由 Bench 摆放机位。 */
+  benchmark() {
+    this.hud.begin();
+    this.mode = 'ride';
+    this.nimbus.root.visible = true;
+    this.rig.cut();
+    this.engine.setNear(0.2);
+  }
+
+  /** 进入全空间：还在标题页就直接起飞，否则从当前位置继续。 */
+  enterXR() {
+    this.firstPersonRide = true;
+    this.rig.cut();
+    if (this.mode === 'title') this.start();
+  }
+
+  leaveXR() {
+    this.rig.cut();
+  }
+
+  /** 网页里平滑推镜；头显里镜头插值会引起眩晕，改为一次短白闪。 */
+  private glide(seconds: number) {
+    if (!this.immersive) return this.rig.transition(seconds);
+    this.rig.cut();
+    this.flash ??= { level: 1, rising: false, action: () => undefined };
   }
 
   get inVoid() {
@@ -89,6 +126,8 @@ export class Game {
     this.time += dt;
     const { input } = this;
     if (input.take('help')) this.hud.toggleGoals();
+    if (input.take('stats')) this.hud.toggleStats();
+    this.engine.perf.timing = this.hud.showStats;
     // 传送途中冻结操作，避免画面全白时走位
     if (!this.flash?.rising) {
       if (this.mode === 'title') this.updateTitle();
@@ -116,10 +155,11 @@ export class Game {
 
   private readonly sight: View = { position: new Vector3(), forward: new Vector3(), halfAngle: 0 };
   private view(): View {
+    if (this.immersive) return this.xr!.settle();
     const { camera } = this.engine;
     this.sight.position.copy(camera.position);
     camera.getWorldDirection(this.sight.forward);
-    this.sight.halfAngle = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * Math.hypot(1, camera.aspect));
+    this.sight.halfAngle = this.wide ? 1.15 : Math.atan(Math.tan((camera.fov * Math.PI) / 360) * Math.hypot(1, camera.aspect));
     return this.sight;
   }
 
@@ -152,7 +192,8 @@ export class Game {
     const view = { yaw: this.nimbus.yaw, pitch: 0.16 * (1 - smoothstep(0.93, 1, u)) };
     this.gaze(view, korin, 0.7 * smoothstep(0.37, 0.42, u) * (1 - smoothstep(0.45, 0.5, u)));
     this.gaze(view, LOOKOUT_VIEW, 0.92 * smoothstep(0.6, 0.72, u) * (1 - smoothstep(0.94, 0.99, u)));
-    this.rig.thirdPerson(dt, this.nimbus, view.yaw + this.rig.orbitYaw, view.pitch + this.rig.orbitPitch);
+    if (this.immersive) this.rig.follow(dt, this.nimbus, this.input.lookX);
+    else this.rig.thirdPerson(dt, this.nimbus, view.yaw + this.rig.orbitYaw, view.pitch + this.rig.orbitPitch);
     if (this.input.take('skip') && this.ascent.progress < 0.9) {
       this.whiteout(() => {
         this.ascent.distance = this.ascent.length * 0.93;
@@ -179,7 +220,7 @@ export class Game {
     this.walker.heavy = false;
     this.mode = 'walk';
     this.rig.orbitYaw = this.rig.orbitPitch = 0;
-    this.rig.transition(seconds);
+    this.glide(seconds);
     this.engine.setNear(0.1);
     if (feet.y > LOOKOUT_Y - 1 && !this.hud.isDone('arrive')) {
       this.hud.complete('arrive');
@@ -190,6 +231,7 @@ export class Game {
   private updateWalk(dt: number) {
     const { walker, input } = this;
     walker.look(input);
+    if (this.immersive) walker.shift(this.xr!.absorb());
     if (this.rig.progress > 0.7) walker.update(dt, input);
     this.rig.firstPerson(walker.eye(new Vector3()), walker.yaw, walker.pitch);
     this.checkPortals(dt);
@@ -266,7 +308,7 @@ export class Game {
     nimbus.pitch = clamp(walker.pitch, -0.5, 0.5);
     nimbus.velocity.set(0, walker.grounded ? 4 : 0, 0);
     this.mode = 'ride';
-    this.rig.transition(0.8);
+    this.glide(0.8);
     this.engine.setNear(0.2);
   }
 
@@ -274,7 +316,7 @@ export class Game {
     const { nimbus, input } = this;
     nimbus.look(input);
     nimbus.fly(dt, input);
-    if (input.take('view')) {
+    if (input.take('view') && !this.immersive) {
       this.firstPersonRide = !this.firstPersonRide;
       this.hideRiderLater = this.firstPersonRide;
       this.rig.transition(0.9);
@@ -350,6 +392,7 @@ export class Game {
   }
 
   private showBubble(id: NpcId, text: string) {
+    if (this.immersive) return this.hud.bubble(`${NPC_NAMES[id]}：${text}`);
     const p = this.actor(id).headPosition(new Vector3()).project(this.engine.camera);
     if (p.z > 1 || Math.abs(p.x) > 1.05 || Math.abs(p.y) > 1.05) this.hud.bubble(null);
     else this.hud.bubble(text, clamp((p.x + 1) / 2, 0.12, 0.88) * innerWidth, clamp((1 - p.y) / 2, 0.14, 1) * innerHeight - 14);
@@ -366,7 +409,9 @@ export class Game {
       } else if (!f.rising && f.level === 0) this.flash = null;
     }
     this.mist += (cloud * 0.72 - this.mist) * damp(6, dt);
-    this.hud.mist(Math.max(this.mist, this.flash?.level ?? 0));
+    const white = Math.max(this.mist, this.flash?.level ?? 0);
+    this.hud.mist(white);
+    if (this.immersive) this.xr!.present(dt, white);
   }
 
   private updateHud(now: number) {
@@ -388,8 +433,10 @@ export class Game {
     } else {
       hud.hints([['WASD', '行走'], ['Shift', '奔跑'], ['Space', '跳跃'], ['E', '交谈'], ['F', '召唤筋斗云'], ['H', '目标']]);
     }
-    if (DEBUG && Math.floor(now * 4) !== Math.floor((now - 0.02) * 4)) {
-      hud.stats(this.engine.perf.text(`${this.mode} / ${this.world.region}`));
+    if (hud.showStats && now - this.statsAt > 500) {
+      this.statsAt = now;
+      const { quality, level } = this.engine;
+      hud.stats(this.engine.perf.text(`画质 ${quality.now.label}  降档 ${this.immersive ? this.xr!.level : level}`));
     }
   }
 }

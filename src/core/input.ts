@@ -1,8 +1,18 @@
 import { DEBUG, TOUCH } from './config';
 
-export type Action = 'interact' | 'nimbus' | 'view' | 'skip' | 'help';
+/** 头显手柄或手势给出的移动意图；yaw / pitch 为世界坐标中的指向。 */
+export interface Drive {
+  x: number;
+  y: number;
+  lift: number;
+  boost: boolean;
+  yaw: number;
+  pitch: number;
+}
+
+export type Action = 'interact' | 'nimbus' | 'view' | 'skip' | 'help' | 'stats';
 const ACTIONS: Record<string, Action> = {
-  KeyE: 'interact', KeyF: 'nimbus', KeyV: 'view', Enter: 'skip', KeyH: 'help',
+  KeyE: 'interact', KeyF: 'nimbus', KeyV: 'view', Enter: 'skip', KeyH: 'help', KeyP: 'stats',
 };
 
 /** 键鼠（PointerLock，失败时退化为拖拽）与触屏输入的统一入口。 */
@@ -10,6 +20,8 @@ export class Input {
   /** 本帧视角增量（弧度），由游戏读取后清零。 */
   lookX = 0;
   lookY = 0;
+  /** 仅头显模式有值。 */
+  drive: Drive | null = null;
   private readonly keys = new Set<string>();
   private readonly actions = new Set<Action>();
   private readonly stick = { x: 0, y: 0 };
@@ -91,18 +103,18 @@ export class Input {
 
   /** x：右为正；y：前为正。 */
   get move() {
-    const x = +this.held('KeyD', 'ArrowRight') - +this.held('KeyA', 'ArrowLeft') + this.stick.x;
-    const y = +this.held('KeyW', 'ArrowUp') - +this.held('KeyS', 'ArrowDown') + this.stick.y;
+    const x = +this.held('KeyD', 'ArrowRight') - +this.held('KeyA', 'ArrowLeft') + this.stick.x + (this.drive?.x ?? 0);
+    const y = +this.held('KeyW', 'ArrowUp') - +this.held('KeyS', 'ArrowDown') + this.stick.y + (this.drive?.y ?? 0);
     const n = Math.max(1, Math.hypot(x, y));
     return { x: x / n, y: y / n };
   }
 
   get lift() {
-    return +this.held('Space') - +this.held('KeyC', 'ControlLeft');
+    return +this.held('Space') - +this.held('KeyC', 'ControlLeft') + (this.drive?.lift ?? 0);
   }
 
   get boost() {
-    return this.held('ShiftLeft', 'ShiftRight');
+    return this.held('ShiftLeft', 'ShiftRight') || !!this.drive?.boost;
   }
 
   /** 左半屏虚拟摇杆，右半屏滑动转视角。 */

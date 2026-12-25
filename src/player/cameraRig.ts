@@ -1,6 +1,6 @@
 import { Euler, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { REDUCED_MOTION } from '../core/config';
-import { clamp, damp, lookDir } from '../core/math';
+import { clamp, damp, lookDir, wrapAngle } from '../core/math';
 import type { World } from '../world/world';
 import type { Nimbus } from './nimbus';
 
@@ -23,6 +23,8 @@ export class CameraRig {
   private readonly matrix = new Matrix4();
   private readonly chase = new Vector3();
   private chaseReady = false;
+  private followYaw = 0;
+  private followReady = false;
 
   constructor(private readonly camera: PerspectiveCamera, private readonly world: World) {}
 
@@ -41,7 +43,7 @@ export class CameraRig {
 
   cut() {
     this.blend = 1;
-    this.chaseReady = false;
+    this.chaseReady = this.followReady = false;
   }
 
   lookAt(eye: Vector3, target: Vector3) {
@@ -69,6 +71,16 @@ export class CameraRig {
     const reach = hit ? Math.max(1.6, hit.distance - 0.4) : length;
     const eye = focus.clone().addScaledVector(arm, reach);
     this.lookAt(eye, focus.clone().addScaledVector(lookDir(yaw, pitch), 5));
+  }
+
+  /** 头显专用跟随：水平朝向限速转动，不做俯仰和遮挡拉近，减少眩晕。 */
+  follow(dt: number, nimbus: Nimbus, turn: number) {
+    if (!this.followReady) this.followYaw = nimbus.yaw;
+    this.followReady = true;
+    const limit = 0.35 * dt;
+    this.followYaw += clamp(wrapAngle(nimbus.yaw - this.followYaw) * dt, -limit, limit) + turn;
+    const back = lookDir(this.followYaw, 0).multiplyScalar(-6.5);
+    this.firstPerson(nimbus.position.clone().add(back).addScaledVector(UP, 2.4), this.followYaw, 0);
   }
 
   update(dt: number) {

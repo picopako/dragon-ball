@@ -47,10 +47,22 @@ export class Walker {
     this.pitch = clamp(this.pitch + input.lookY, -1.5, 1.5);
   }
 
+  /** 大空间走动：把头部的真实位移同步给碰撞体，遇墙会被推回。 */
+  shift(offset: Vector3) {
+    const steps = Math.ceil(offset.length() / 0.2);
+    const still = new Vector3();
+    for (let i = 0; i < steps; i++) {
+      this.body.translate(still.copy(offset).divideScalar(steps));
+      this.world.pushCapsule(this.body, still.set(0, 0, 0));
+    }
+    if (steps) this.grounded = false; // 走出边缘后由下一次更新判断是否下落
+  }
+
   update(dt: number, input: Input) {
     const { x, y } = input.move;
     const speed = (input.boost ? 9.5 : 5.2) * (this.heavy ? 0.7 : 1);
-    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    const yaw = input.drive?.yaw ?? this.yaw;
+    const sin = Math.sin(yaw), cos = Math.cos(yaw);
     const tx = (cos * x - sin * y) * speed;
     const tz = (-sin * x - cos * y) * speed;
     const k = damp(this.grounded ? 14 : 3, dt);
@@ -73,7 +85,7 @@ export class Walker {
       }
       this.grounded = floor > 0.5;
     }
-    const moving = this.grounded ? Math.hypot(this.velocity.x, this.velocity.z) : 0;
+    const moving = this.grounded && !input.drive ? Math.hypot(this.velocity.x, this.velocity.z) : 0;
     this.bob += moving * dt * 1.15;
     this.bobAmount += (Math.min(1, moving / 4) - this.bobAmount) * damp(8, dt);
   }

@@ -3,6 +3,13 @@ import type { Action, Input } from '../core/input';
 import { OBJECTIVES, type ObjectiveId } from '../story';
 import './style.css';
 
+/** 头显内字幕：说话人、正文、操作提示。 */
+export interface Caption {
+  who: string;
+  line: string;
+  more: string;
+}
+
 type Hint = readonly [key: string, label: string];
 
 /** 所有 DOM 界面：开场、目标、按键提示、对话、穿云白闪。 */
@@ -12,6 +19,9 @@ export class Hud {
   private readonly done = new Set<ObjectiveId>();
   private hintKey = '';
   private toastTimer = 0;
+  private readonly spoken = { who: '', line: '', toast: '', bubble: '', prompt: '' };
+  showStats = DEBUG || new URLSearchParams(location.search).has('stats');
+  statsText = '';
 
   constructor(root: HTMLElement, private readonly input: Input) {
     root.innerHTML = `
@@ -22,7 +32,11 @@ export class Hud {
         <p class="lede">乘筋斗云沿卡林塔直上云霄，落在神殿广场，推开精神与时间的房子。</p>
         <button data-el="start" class="start" disabled><span data-el="startLabel">正在召唤筋斗云 0%</span></button>
         <p class="note">${TOUCH ? '建议使用桌面端键鼠体验；当前已切换为触屏简化画质。' : '键鼠操作 · 点击后将锁定鼠标，按 Esc 释放'}</p>
+        <label class="tier">画质 <select data-el="tier">
+          <option value="auto">自动</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
+        </select><span data-el="tierNow"></span></label>
       </section>
+      <div data-el="xr" class="xr"></div>
       <aside data-el="goals" class="goals" hidden><h2>旅程</h2><ol>${OBJECTIVES.map(([id, text]) => `<li data-goal="${id}">${text}</li>`).join('')}</ol></aside>
       <div data-el="meter" class="meter" hidden><strong data-el="alt">0</strong><span>米</span><em data-el="place"></em></div>
       <div data-el="reticle" class="reticle" hidden></div>
@@ -32,7 +46,7 @@ export class Hud {
       <div data-el="toast" class="toast" role="status"></div>
       <div data-el="keys" class="keys" hidden></div>
       <div data-el="resume" class="resume" hidden>点击画面继续（锁定鼠标）</div>
-      <pre data-el="stats" class="stats" ${DEBUG ? '' : 'hidden'}></pre>`;
+      <pre data-el="stats" class="stats" ${this.showStats ? '' : 'hidden'}></pre>`;
     root.querySelectorAll<HTMLElement>('[data-el]').forEach((e) => (this.el[e.dataset.el!] = e));
     this.el.start.addEventListener('click', () => this.onStart());
     this.el.prompt.addEventListener('click', () => input.trigger('interact'));
@@ -63,6 +77,33 @@ export class Hud {
     pad.hidden = true;
     this.el.pad = pad;
     root.append(pad);
+  }
+
+  /** 进入全空间按钮的容器，不随标题一起淡出。 */
+  get xrSlot() {
+    return this.el.xr;
+  }
+
+  /** 显示当前画质；抗锯齿与阴影在启动时确定，因此切换后刷新页面。 */
+  tier(mode: string, label: string, onChange: (mode: string) => void) {
+    const select = this.el.tier as HTMLSelectElement;
+    select.value = mode;
+    this.el.tierNow.textContent = mode === 'auto' ? `当前 ${label}` : '';
+    select.addEventListener('change', () => onChange(select.value));
+  }
+
+  toggleStats() {
+    this.showStats = !this.showStats;
+    this.el.stats.hidden = !this.showStats;
+  }
+
+  /** 头显内一次只显示一条，按重要程度取。 */
+  caption(key: string): Caption | null {
+    const { who, line, toast, bubble, prompt } = this.spoken;
+    if (who) return { who, line, more: `${key}继续` };
+    if (toast) return { who: '', line: toast, more: '' };
+    if (prompt) return { who: '', line: prompt, more: key };
+    return bubble ? { who: '', line: bubble, more: '' } : null;
   }
 
   progress(ratio: number) {
@@ -115,6 +156,7 @@ export class Hud {
 
   prompt(text: string | null) {
     this.el.prompt.hidden = !text;
+    this.spoken.prompt = text ?? '';
     if (text) this.el.prompt.innerHTML = `<kbd>E</kbd>${text}`;
   }
 
@@ -125,6 +167,7 @@ export class Hud {
   /** NPC 头顶气泡；x/y 为屏幕像素。 */
   bubble(text: string | null, x = 0, y = 0) {
     this.el.bubble.hidden = !text;
+    this.spoken.bubble = text ?? '';
     if (!text) return;
     this.el.bubble.textContent = text;
     this.el.bubble.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
@@ -132,6 +175,8 @@ export class Hud {
 
   talk(who: string | null, line = '', more = '') {
     this.el.talk.hidden = !who;
+    this.spoken.who = who ?? '';
+    this.spoken.line = line;
     if (!who) return;
     this.el.who.textContent = who;
     this.el.line.textContent = line;
@@ -140,9 +185,12 @@ export class Hud {
 
   toast(text: string, seconds = 3.6) {
     clearTimeout(this.toastTimer);
-    this.el.toast.textContent = text;
+    this.el.toast.textContent = this.spoken.toast = text;
     this.el.toast.classList.add('on');
-    this.toastTimer = window.setTimeout(() => this.el.toast.classList.remove('on'), seconds * 1000);
+    this.toastTimer = window.setTimeout(() => {
+      this.el.toast.classList.remove('on');
+      this.spoken.toast = '';
+    }, seconds * 1000);
   }
 
   /** 白雾 / 闪白遮罩强度 0..1。 */
@@ -155,6 +203,6 @@ export class Hud {
   }
 
   stats(text: string) {
-    this.el.stats.textContent = text;
+    this.el.stats.textContent = this.statsText = text;
   }
 }

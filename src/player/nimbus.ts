@@ -47,10 +47,11 @@ export class Nimbus {
   fly(dt: number, input: Input) {
     const { x, y } = input.move;
     const speed = input.boost ? 58 : 24;
-    const dir = lookDir(this.yaw, this.pitch);
+    const yaw = input.drive?.yaw ?? this.yaw;
+    const dir = lookDir(yaw, input.drive?.pitch ?? this.pitch);
     const wish = dir.multiplyScalar(y * (y < 0 ? 0.5 : 1));
-    wish.x += Math.cos(this.yaw) * x * 0.7;
-    wish.z -= Math.sin(this.yaw) * x * 0.7;
+    wish.x += Math.cos(yaw) * x * 0.7;
+    wish.z -= Math.sin(yaw) * x * 0.7;
     wish.y += input.lift * 0.7;
     if (wish.lengthSq() > 1) wish.normalize();
     this.velocity.lerp(wish.multiplyScalar(speed), damp(wish.lengthSq() ? 2.4 : 1.8, dt));

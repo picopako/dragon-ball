@@ -12,6 +12,8 @@ export class Engine {
   /** 网页模式的降档器；头显内由 XR 会话自带的降档器接管。 */
   private readonly governor: Governor;
   private readonly warmup: number[] = [];
+  /** 头显内的帧间隔交给 XR 自己的降档器。 */
+  onXRFrame: (ms: number, busy: boolean) => void = () => undefined;
 
   constructor(canvas: HTMLCanvasElement, readonly quality: Quality) {
     this.renderer = new WebGLRenderer({ canvas, antialias: quality.now.msaa, powerPreference: 'high-performance', alpha: false });
@@ -55,7 +57,8 @@ export class Engine {
     this.renderer.setAnimationLoop((now, frame) => {
       const raw = last ? now - last : 1000 / BUDGET.hz;
       last = now;
-      if (!this.renderer.xr.isPresenting) this.watch(raw, busy());
+      if (this.renderer.xr.isPresenting) this.onXRFrame(raw, busy());
+      else this.watch(raw, busy());
       this.perf.begin(now);
       const draw = update(Math.min(raw / 1000, 0.1), now, frame);
       this.perf.mark();
