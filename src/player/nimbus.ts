@@ -89,6 +89,7 @@ export class Nimbus {
     this.model.scale.set(puff, 2 - puff, puff);
     this.rider.update(dt, time);
     this.trail.update(this.forward(this.tail).multiplyScalar(-2.6).add(this.position));
-    this.trail.mesh.visible &&= this.root.visible;
+    // 第一人称时不画：召唤路线会像光柱一样挡在眼前
+    this.trail.mesh.visible &&= this.root.visible && this.rider.root.visible;
   }
 }
