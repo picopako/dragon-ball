@@ -1,0 +1,104 @@
+import type { WebGLRenderer } from 'three';
+import { BUDGET } from './quality';
+
+const SIZE = 180;
+
+export interface PerfReport {
+  fps: number; ms: number; p95: number; logic: number; cpu: number; gpu: number | null; calls: number; triangles: number;
+  textures: number; slow: number;
+}
+
+/** 帧时间、CPU / GPU 耗时、draw call 与三角面统计。GPU 计时依赖浏览器扩展，不支持时为 null。 */
+export class Perf {
+  private readonly frames: number[] = [];
+  private readonly logics: number[] = [];
+  private readonly cpus: number[] = [];
+  private readonly gpus: number[] = [];
+  private last = 0;
+  private begun = 0;
+  private logic = 0;
+  private readonly gl: WebGL2RenderingContext;
+  private readonly timer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
+  private query: WebGLQuery | null = null;
+  private readonly pending: WebGLQuery[] = [];
+  /** 仅在面板或 benchmark 开启时做 GPU 计时。 */
+  timing = false;
+
+  constructor(private readonly renderer: WebGLRenderer) {
+    this.gl = renderer.getContext() as WebGL2RenderingContext;
+    this.timer = this.gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    renderer.info.autoReset = false; // 双眼与阴影 pass 需要累加
+  }
+
+  private push(list: number[], v: number) {
+    list.push(v);
+    if (list.length > SIZE) list.shift();
+  }
+
+  reset() {
+    this.frames.length = this.logics.length = this.cpus.length = this.gpus.length = 0;
+    this.last = 0;
+  }
+
+  begin(now: number) {
+    if (this.last && now > this.last && now - this.last < 1000) this.push(this.frames, now - this.last);
+    this.last = now;
+    this.begun = performance.now();
+    this.renderer.info.reset();
+    if (this.timing && this.timer && this.pending.length < 4) {
+      this.query = this.gl.createQuery();
+      this.gl.beginQuery(this.timer.TIME_ELAPSED_EXT, this.query);
+    }
+  }
+
+  /** 逻辑结束、开始提交绘制。 */
+  mark() {
+    this.logic = performance.now() - this.begun;
+  }
+
+  end() {
+    this.push(this.logics, this.logic);
+    this.push(this.cpus, performance.now() - this.begun);
+    if (!this.timer) return;
+    if (this.query) {
+      this.gl.endQuery(this.timer.TIME_ELAPSED_EXT);
+      this.pending.push(this.query);
+      this.query = null;
+    }
+    const q = this.pending[0];
+    if (q && this.gl.getQueryParameter(q, this.gl.QUERY_RESULT_AVAILABLE)) {
+      if (!this.gl.getParameter(this.timer.GPU_DISJOINT_EXT)) {
+        this.push(this.gpus, this.gl.getQueryParameter(q, this.gl.QUERY_RESULT) / 1e6);
+      }
+      this.gl.deleteQuery(q);
+      this.pending.shift();
+    }
+  }
+
+  report(): PerfReport {
+    const mean = (a: number[]) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
+    const sorted = [...this.frames].sort((a, b) => a - b);
+    const { render, memory } = this.renderer.info;
+    const ms = mean(this.frames);
+    return {
+      fps: ms ? 1000 / ms : 0, ms, p95: sorted[Math.floor(sorted.length * 0.95)] ?? 0,
+      logic: mean(this.logics), cpu: mean(this.cpus), gpu: this.gpus.length ? mean(this.gpus) : null,
+      calls: render.calls, triangles: render.triangles, textures: memory.textures,
+      slow: this.frames.filter((v) => v >= 50).length,
+    };
+  }
+
+  /** 面板文本；超出预算的行带“超”字。 */
+  text(tail: string) {
+    const r = this.report();
+    const over = (v: number, max: number) => (v > max ? ' 超' : '');
+    return [
+      `${r.fps.toFixed(0)} FPS   ${r.ms.toFixed(1)} ms   P95 ${r.p95.toFixed(1)}`,
+      `CPU ${r.cpu.toFixed(2)} ms（逻辑 ${r.logic.toFixed(2)}）${over(r.cpu, BUDGET.cpuMs)}`,
+      `GPU ${r.gpu === null ? '—' : `${r.gpu.toFixed(2)} ms${over(r.gpu, BUDGET.gpuMs)}`}`,
+      `draw calls ${r.calls} / ${BUDGET.calls}${over(r.calls, BUDGET.calls)}`,
+      `triangles ${(r.triangles / 1000).toFixed(0)}k / ${BUDGET.triangles / 1000}k${over(r.triangles, BUDGET.triangles)}`,
+      tail,
+    ].join('\n');
+  }
+}

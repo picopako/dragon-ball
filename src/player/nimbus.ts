@@ -1,0 +1,88 @@
+import { Group, Mesh, MeshLambertMaterial, Sphere, Vector3 } from 'three';
+import type { Input } from '../core/input';
+import { clamp, damp, lookDir, wrapAngle } from '../core/math';
+import type { Actor } from '../world/actor';
+import type { World } from '../world/world';
+
+const BOUNDS = 900;
+const CEILING = 900;
+
+/** 筋斗云载具：自由飞行、碰撞、倾侧姿态，以及骑在上面的小悟空。 */
+export class Nimbus {
+  readonly root = new Group();
+  readonly velocity = new Vector3();
+  yaw = 0;
+  pitch = 0;
+  private readonly model: Group;
+  private readonly hull = new Sphere(new Vector3(), 1.35);
+  private bank = 0;
+  private tilt = 0;
+  private lastYaw = 0;
+
+  constructor(model: Group, readonly rider: Actor, private readonly world: World) {
+    this.model = model;
+    model.traverse((o) => {
+      if (!(o instanceof Mesh)) return;
+      o.material = new MeshLambertMaterial({ vertexColors: true, emissive: '#ff9a1c', emissiveIntensity: 0.22 });
+    });
+    rider.root.position.set(0, -0.02, 0.1);
+    model.add(rider.root);
+    this.root.add(model);
+  }
+
+  get position() {
+    return this.root.position;
+  }
+
+  forward(out = new Vector3()) {
+    return lookDir(this.yaw, 0, out);
+  }
+
+  look(input: Input) {
+    this.yaw += input.lookX;
+    this.pitch = clamp(this.pitch + input.lookY, -1.35, 1.35);
+  }
+
+  /** 自由飞行：朝视线方向推进，Space / C 垂直升降。 */
+  fly(dt: number, input: Input) {
+    const { x, y } = input.move;
+    const speed = input.boost ? 58 : 24;
+    const dir = lookDir(this.yaw, this.pitch);
+    const wish = dir.multiplyScalar(y * (y < 0 ? 0.5 : 1));
+    wish.x += Math.cos(this.yaw) * x * 0.7;
+    wish.z -= Math.sin(this.yaw) * x * 0.7;
+    wish.y += input.lift * 0.7;
+    if (wish.lengthSq() > 1) wish.normalize();
+    this.velocity.lerp(wish.multiplyScalar(speed), damp(wish.lengthSq() ? 2.4 : 1.8, dt));
+
+    // 细分步进，保证高速下也不会穿过平台
+    const steps = Math.max(1, Math.ceil((this.velocity.length() * dt) / 0.6));
+    this.hull.center.copy(this.position);
+    for (let i = 0; i < steps; i++) {
+      this.hull.center.addScaledVector(this.velocity, dt / steps);
+      this.world.pushSphere(this.hull, this.velocity);
+    }
+    this.position.copy(this.hull.center);
+    const r = Math.hypot(this.position.x, this.position.z);
+    if (r > BOUNDS) {
+      this.position.x *= BOUNDS / r;
+      this.position.z *= BOUNDS / r;
+    }
+    this.position.y = clamp(this.position.y, 1, CEILING);
+  }
+
+  /** 更新姿态：转弯倾侧、升降俯仰、悬停浮动。 */
+  pose(dt: number, time: number) {
+    const turn = wrapAngle(this.yaw - this.lastYaw) / Math.max(dt, 1e-3);
+    this.lastYaw = this.yaw;
+    const side = this.velocity.x * Math.cos(this.yaw) - this.velocity.z * Math.sin(this.yaw);
+    this.bank += (clamp(turn * 0.22 - side * 0.02, -0.55, 0.55) - this.bank) * damp(5, dt);
+    this.tilt += (clamp(-this.velocity.y * 0.016, -0.4, 0.4) - this.tilt) * damp(4, dt);
+    this.root.rotation.set(0, this.yaw + Math.PI, 0);
+    this.model.rotation.set(this.tilt, 0, -this.bank);
+    this.model.position.y = Math.sin(time * 2.2) * 0.07;
+    const puff = 1 + Math.sin(time * 3.1) * 0.012;
+    this.model.scale.set(puff, 2 - puff, puff);
+    this.rider.update(dt, time);
+  }
+}

@@ -1,0 +1,131 @@
+"""精神与时间的房子（内部）：纯白虚空中的起居殿、双沙漏与渐隐的地砖。
+
+原点为传送门落点，访客面朝 -Y 走向虚空；起居殿在其身后与两侧。
+"""
+import math
+
+import bpy  # noqa: F401
+from mathutils import Matrix
+
+from common import PI, TAU, Builder, anchor, export, reset
+
+FRONT = -PI / 2
+
+
+def hourglass(b, c, x, y):
+    """蓝金巨型沙漏，高约 9.5 m。"""
+    m = Matrix.Translation((x, y, 0))
+    for z0 in (0, 8.6):
+        b.lathe('blue', [(0, z0), (2.3, z0), (2.45, z0 + .2), (2.45, z0 + .55), (2.2, z0 + .8), (0, z0 + .8)], 32, local=m)
+        b.lathe('gold', [(2.45, z0 + .25), (2.55, z0 + .3), (2.55, z0 + .45), (2.45, z0 + .5)], 32, local=m)
+    prof = [(1.75, .8), (1.85, 1.6), (1.7, 2.8), (1.15, 3.8), (.42, 4.5), (.22, 4.7), (.42, 4.9), (1.15, 5.6),
+            (1.7, 6.6), (1.85, 7.8), (1.75, 8.6)]
+    b.lathe('crystal', prof, 32, local=m)
+    b.lathe('paint', [(1.6, .85), (1.62, 1.5), (1.1, 2.1), (0, 2.9)], 28, color='#f3d48a', local=m)
+    b.lathe('paint', [(0, 4.72), (.18, 4.72), (.95, 5.6), (1.35, 6.3), (.8, 6.15), (0, 5.8)], 28, color='#f3d48a', local=m)
+    b.cyl('paint', .035, .035, 2.8, 4.75, 6, x, y, '#f3d48a')
+    for i in range(4):
+        a = PI / 4 + TAU * i / 4
+        px, py = x + 2.05 * math.cos(a), y + 2.05 * math.sin(a)
+        b.cyl('gold', .16, .16, .8, 8.6, 10, px, py)
+        for z in (1.3, 4.7, 8.1):
+            b.ball('blue', (px, py, z), .26, 10, 8)
+    b.lathe('gold', [(.9, 9.4), (.5, 9.8), (.2, 10.2), (0, 10.9)], 16, local=m)
+    c.cyl('COL', 2.6, 2.5, 0, 9.4, 12, x, y)
+
+
+def floor(b, c):
+    # 近处完整方砖，向外逐块散落，直至完全消失在白色里
+    b.lathe('tile', [(15, 0), (0, 0)], 64)
+    b.lathe('gold', [(15.25, -.12), (15.25, .02), (15, .02), (15, 0)], 64)
+    for i in range(-30, 31):
+        for j in range(-42, 20):
+            x, y = i + .5, j + .5
+            d = math.hypot(x, y)
+            if d < 16 or d > 41:
+                continue
+            h = math.sin(i * 127.1 + j * 311.7) * 43758.5453
+            if h - math.floor(h) > ((41 - d) / 25) ** 1.4:
+                continue
+            b.add('tile', [(x - .48, y - .48, .005), (x + .48, y - .48, .005), (x + .48, y + .48, .005), (x - .48, y + .48, .005)],
+                  [(0, 1, 2, 3)])
+    # 虚空地面只有碰撞，没有可见几何
+    c.add('COL', [(-600, -600, 0), (600, -600, 0), (600, 600, 0), (-600, 600, 0)], [(0, 1, 2, 3)])
+
+
+def quarters(b, c):
+    """起居殿：开放式前廊 + 中央穹顶 + 左寝右膳。"""
+    b.lathe('white', [(9.4, 0), (9.4, .18), (9, .18), (9, .36), (0, .36)], 64, local=Matrix.Translation((0, 6, 0)))
+    c.lathe('COL', [(9.9, 0), (9, .36), (0, .36)], 32, local=Matrix.Translation((0, 6, 0)))
+    b.at(0, 6, .36)
+    c.at(0, 6, .36)
+    b.lathe('tile', [(8.4, .01), (0, .01)], 64)
+    r, h = 8, 6
+    ops = [(FRONT, 2.2, 0, 3.0), (FRONT - .72, 1.6, 0, 2.6), (FRONT + .72, 1.6, 0, 2.6)]
+    b.round_wall('white', r, r - .6, 0, h, ops)
+    c.round_wall('COL', r, r - .6, 0, h, ops, step=2)
+    b.lathe('white', [(r, h - .5), (r + .6, h - .1), (r + .6, h + .25), (r * .9, h + .25)], 64)
+    b.lathe('gold', [(r + .6, h), (r + .72, h + .02), (r + .72, h + .16), (r + .6, h + .18)], 64)
+    b.dome('white', r, h + .2, r * .85, 64, 18, .03)
+    b.dome('white', r - .4, h - .2, r * .75, 64, 12, inside=True)
+    b.lathe('gold', [(.7, h + 6.9), (.5, h + 7.4), (.2, h + 7.8), (0, h + 9.6)], 16)
+    for i in range(3):
+        a = FRONT + (i - 1) * .72
+        b.ball('blue', ((r + .05) * math.cos(a), (r + .05) * math.sin(a), 5.35), (.32, .32, .32), 12, 8)
+    # 两翼小圆亭
+    for s in (-1, 1):
+        m = Matrix.Translation((s * 9.6, .8, 0))
+        b.lathe('white', [(2.2, -.36), (2.2, 3.6), (2.5, 3.75), (2.5, 4), (2.15, 4)], 32, local=m)
+        b.lathe('white', [(2.15 * math.cos(t), 4 + 2.1 * math.sin(t)) for t in (PI / 2 * k / 10 for k in range(10))]
+                + [(0, 6.1)], 32, local=m)
+        b.lathe('gold', [(.25, 6.05), (.15, 6.4), (0, 7.2)], 12, local=m)
+        c.cyl('COL', 2.3, 2.2, -.36, 5, 12, s * 9.6, .8)
+    # 寝具
+    for y in (.6, 3.0):
+        b.box('white', -5.2, y, 0, 2.7, 1.6, .4)
+        b.box('blue', -5.0, y, .4, 2.3, 1.54, .14)
+        b.ball('white', (-6.2, y, .62), (.28, .55, .15), 12, 8)
+        c.box('COL', -5.2, y, 0, 2.7, 1.6, .55)
+    # 餐桌与粮罐
+    b.lathe('white', [(.5, 0), (.25, .3), (.25, .65), (1.25, .78), (1.25, .88), (0, .88)], 28, local=Matrix.Translation((4.6, 1.2, 0)))
+    c.cyl('COL', 1.2, 1.2, 0, .9, 10, 4.6, 1.2)
+    for i in range(3):
+        a = TAU * i / 3
+        b.lathe('wood', [(.34, 0), (.34, .46), (0, .5)], 14, local=Matrix.Translation((4.6 + 1.9 * math.cos(a), 1.2 + 1.9 * math.sin(a), 0)))
+        b.lathe('gold', [(.1, .88), (.2, 1.0), (.17, 1.0), (0, .92)], 12, local=Matrix.Translation((4.6 + .7 * math.cos(a), 1.2 + .7 * math.sin(a), 0)))
+    for k in range(3):
+        b.lathe('sand', [(.4, 0), (.6, .4), (.55, 1), (.35, 1.2), (.42, 1.3), (0, 1.32)], 16, local=Matrix.Translation((3.4 + k * 1.15, 4.6, 0)))
+    c.box('COL', 4.5, 4.7, 0, 3.6, 1.2, 1.3)
+    # 返回的光门
+    frame = [(-1.5, 6.6, 0), (-1.5, 6.6, 2.6)]
+    frame += [(-1.5 * math.cos(PI * i / 12), 6.6, 2.6 + 1.5 * math.sin(PI * i / 12)) for i in range(1, 12)]
+    frame += [(1.5, 6.6, 2.6), (1.5, 6.6, 0)]
+    b.tube('gold', frame, .2, 8)
+    door = [(p[0] * .96, 6.62, p[2]) for p in frame]
+    b.add('portal', door[::-1], [tuple(range(len(door)))])
+    c.box('COL', 0, 7.4, 0, 3.6, .9, 4.2)
+    for s in (-1, 1):
+        for y in (-3.2, 3.6):
+            b.lathe('gold', [(.3, 0), (.12, .2), (.07, 1.9), (.25, 2.1), (0, 2.12)], 12, local=Matrix.Translation((s * 2.6, y, 0)))
+            b.ball('lamp', (s * 2.6, y, 2.34), .24, 12, 8)
+            c.cyl('COL', .3, .3, 0, 2.4, 6, s * 2.6, y)
+    b.at()
+    c.at()
+    anchor('void_portal', 0, 12.1, .36)
+    anchor('void_exit', 0, 7.5, .36)
+
+
+def build():
+    reset()
+    b, c = Builder('timechamber'), Builder('timechamber')
+    floor(b, c)
+    quarters(b, c)
+    hourglass(b, c, -11.2, -4.5)
+    hourglass(b, c, 11.2, -4.5)
+    b.build(ao=1.4)
+    c.build()
+    export('timechamber.glb')
+
+
+if __name__ == '__main__':
+    build()

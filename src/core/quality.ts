@@ -1,0 +1,133 @@
+// 画质分档与自动降档。移植自 starflight/quality.js 与 taohuayuan-pico/quality.mjs，
+// 机型判断与“只降不升”的策略保持一致；档名按本项目需求改为 High / Medium / Low。
+
+export type TierName = 'high' | 'medium' | 'low';
+
+export interface Tier {
+  label: string;
+  /** 头显每眼分辨率，相对系统推荐值。 */
+  scale: number;
+  /** 固定注视点渲染强度 0..1。 */
+  foveation: number;
+  msaa: boolean;
+  /** 网页模式的像素比上限。 */
+  dpr: number;
+  shadow: number;
+  anisotropy: number;
+  /** 云海面片层数与积云数量。 */
+  sheets: number;
+  cumulus: number;
+  /** LOD 切换距离与剔除距离的倍率。 */
+  reach: number;
+}
+
+export const TIERS: Record<TierName, Tier> = {
+  low: { label: 'Low', scale: 0.81, foveation: 0.8, msaa: false, dpr: 1, shadow: 1024, anisotropy: 2, sheets: 1, cumulus: 9, reach: 0.6 },
+  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, anisotropy: 4, sheets: 2, cumulus: 18, reach: 0.8 },
+  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, anisotropy: 8, sheets: 3, cumulus: 30, reach: 1 },
+};
+
+/** 双眼合计的帧预算；统计面板与 benchmark 都以此判定是否达标。 */
+export const BUDGET = {
+  hz: 90, frameMs: 1000 / 90, logicMs: 1.5, cpuMs: 4, gpuMs: 8, calls: 150, triangles: 600_000, textureMB: 64,
+} as const;
+
+const KEY = 'dragon-ball.quality';
+
+export function detectTier(userAgent: string, mobile: boolean, gpu: string): TierName {
+  if (!mobile) return 'high';
+  if (/PICO\s*Space\s*Pro/i.test(userAgent)) return 'high';
+  if (/PICO\s*4\s*Ultra|Quest\s*3/i.test(userAgent)) return 'medium';
+  if (/PICO\s*(4|Neo|G3)|Quest\s*(2|Pro)/i.test(userAgent)) return 'low';
+  // 未登记的头显按 GPU 代际归档，认不出的一律从最低档起步
+  const adreno = +(/Adreno\D*(\d{3})/i.exec(gpu)?.[1] ?? 0);
+  const headset = /PICO|Quest|\bVR\b|XR|X11; Linux/i.test(userAgent);
+  if (adreno >= 800) return headset ? 'high' : 'medium';
+  return adreno >= 700 ? 'medium' : 'low';
+}
+
+/** MSAA 在主上下文创建时就固定了，因此用一次性上下文查询 GPU。 */
+function probeGpu() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2')!;
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return String(name);
+  } catch {
+    return '';
+  }
+}
+
+export class Quality {
+  readonly tier: TierName;
+  /** 会随降档变化的当前参数。 */
+  readonly now: Tier;
+  readonly mode: TierName | 'auto';
+
+  constructor(mobile: boolean) {
+    const asked = new URLSearchParams(location.search).get('quality');
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(KEY); } catch { /* 隐私模式 */ }
+    this.mode = [asked, saved].find((v): v is TierName | 'auto' => v === 'auto' || (!!v && v in TIERS)) ?? 'auto';
+    this.tier = this.mode === 'auto' ? detectTier(navigator.userAgent, mobile, mobile ? probeGpu() : '') : this.mode;
+    this.now = { ...TIERS[this.tier] };
+  }
+
+  /** 保存选择；MSAA 等需重建上下文，由调用方刷新页面。 */
+  static save(mode: string) {
+    try { localStorage.setItem(KEY, mode); } catch { /* 隐私模式 */ }
+  }
+
+  /** 减少画面内容（云层、积云、远处植被），不影响清晰度。 */
+  thin() {
+    this.now.sheets = Math.max(1, this.now.sheets - 1);
+    this.now.cumulus = Math.ceil(this.now.cumulus * 0.5);
+    this.now.reach *= 0.7;
+  }
+}
+
+/**
+ * 观察真实帧间隔，连续两个窗口都有超过两成的迟到帧才执行下一步。
+ * 只降不升，避免画质来回跳动。
+ */
+export class Governor {
+  level = 0;
+  private period = BUDGET.frameMs;
+  private count = 0;
+  private late = 0;
+  private strikes = 0;
+  private settle = 180;
+
+  constructor(private readonly steps: readonly (() => void)[]) {}
+
+  start(hz: number) {
+    this.period = 1000 / (hz || BUDGET.hz);
+    this.count = this.late = this.strikes = 0;
+    this.settle = 180;
+  }
+
+  rate(hz: number) {
+    if (hz) this.period = 1000 / hz;
+  }
+
+  /** @param busy 加载、传送等瞬时停顿，不代表稳定负载 */
+  sample(ms: number, busy = false) {
+    if (this.level >= this.steps.length) return;
+    if (busy || !(ms > 0) || ms > 250) {
+      this.settle = 90;
+      this.count = this.late = 0;
+      return;
+    }
+    if (this.settle > 0) { this.settle--; return; }
+    this.count++;
+    if (ms > this.period * 1.4) this.late++;
+    if (this.count < 120) return;
+    this.strikes = this.late > this.count * 0.2 ? this.strikes + 1 : 0;
+    this.count = this.late = 0;
+    if (this.strikes < 2) return;
+    this.steps[this.level++]();
+    this.strikes = 0;
+    this.settle = 120;
+  }
+}
