@@ -10,7 +10,7 @@ await mkdir(shots, { recursive: true });
 /** eye / target 为世界坐标；cloud 为筋斗云（含小悟空）的位置与朝向。 */
 const VIEWS = {
   '01': { file: '01-korin-tower-base-upa', eye: [1.5, 3.0, 101], target: [2.6, 9.4, 70], fov: 50, cloud: [-2.4, 1.3, 93.5, 2.5], region: 'ground' },
-  '02': { file: '02-nimbus-ascent-korin', eye: [3, 311, 40], target: [-3, 302, 0], fov: 50, cloud: [6.6, 301.6, 25, 1.2], region: 'tower' },
+  '02': { file: '02-nimbus-ascent-korin', eye: [3, 311, 40], target: [-3, 302, 0], fov: 50, cloud: [4.2, 303.2, 22, 1.2], spiral: true, region: 'tower' },
   '03': { file: '03-kamis-lookout-panorama', eye: [-26, 622, 136], target: [-6, 590, 0], fov: 48, region: 'lookout' },
   '04': { file: '04-kamis-lookout-courtyard', eye: [0, 604.0, 48.5], target: [0, 606.6, -20], fov: 58, region: 'lookout' },
   '05': { file: '05-hyperbolic-time-chamber', eye: [7981, 2.4, 30], target: [7999.5, 4.0, 0], fov: 55, region: 'void' },
@@ -38,12 +38,19 @@ try {
       camera.lookAt(...v.target);
       camera.updateMatrixWorld();
       const { nimbus } = game;
-      nimbus.root.visible = nimbus.rider.root.visible = !!v.cloud;
+      nimbus.trail.mesh.visible = nimbus.root.visible = nimbus.rider.root.visible = !!v.cloud;
       if (v.cloud) {
         nimbus.position.set(...v.cloud.slice(0, 3));
         nimbus.yaw = v.cloud[3];
         nimbus.velocity.set(0, 0, 0);
         nimbus.rider.waving = 1;
+        if (v.spiral) { // 绕塔盘旋半圈后的光带，与真实航线上拖出的形状一致
+          const [cx, cy, cz] = v.cloud, start = Math.atan2(cz, cx), p = nimbus.position.clone();
+          for (let i = 160; i > 6; i--) {
+            const t = i / 160, a = start - t * 4.4, r = Math.hypot(cx, cz) - t * 6;
+            nimbus.trail.update(p.set(Math.cos(a) * r, cy + 5 * t, Math.sin(a) * r));
+          }
+        }
         for (let i = 0; i < 60; i++) nimbus.pose(1 / 60, 3);
       }
       world.setRegion(v.region, true);

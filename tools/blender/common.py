@@ -469,6 +469,8 @@ def occlude(objs, reach, rays=20, floor=.55):
     """把环境光遮蔽烘进顶点色，省掉 SSAO 与额外贴图（做法来自 starflight 的广寒宫）。"""
     verts, faces = [], []
     for o in objs:
+        if o.data.materials and o.data.materials[0].name == 'crystal':
+            continue                                 # 玻璃不挡光，否则罩内的沙子会发灰
         n = len(verts)
         verts += [v.co.copy() for v in o.data.vertices]
         faces += [tuple(n + i for i in p.vertices) for p in o.data.polygons]

@@ -26,7 +26,7 @@ async function boot() {
     const world = new World(engine.scene, sky, models, materials, tier, maps);
     materials.dress(models.goku);
     const nimbus = new Nimbus(models.nimbus, new Actor(models.goku, 1.6), world);
-    engine.scene.add(nimbus.root);
+    engine.scene.add(nimbus.root, nimbus.trail.mesh);
     const game = new Game(engine, world, nimbus, input, hud);
     const xr = (game.xr = new Immersive(engine, input, hud, () => game.enterXR(), () => game.leaveXR()));
     engine.onXRFrame = (ms, busy) => xr.watch(ms, busy);

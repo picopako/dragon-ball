@@ -69,7 +69,7 @@ export class Materials {
   private make(s: MeshStandardMaterial): Material {
     // 发光体颜色直接来自顶点色，不参与光照；乘到 1 以上才能触发泛光
     if (s.name === 'glow') return new MeshBasicMaterial({ vertexColors: true, fog: true, color: new Color(2.2, 2.0, 1.7) });
-    if (s.name === 'crystal') return new MeshStandardMaterial({ color: '#d9efff', roughness: 0.04, envMap: this.environment, envMapIntensity: 0.6, transparent: true, opacity: 0.2, depthWrite: false });
+    if (s.name === 'crystal') return new MeshStandardMaterial({ color: '#a9d4f2', roughness: 0.04, envMap: this.environment, envMapIntensity: 0.9, transparent: true, opacity: 0.13, depthWrite: false });
     const { surface } = this.tier;
     const t = this.library.get(s.name);
     if (s.name === 'leaf') return this.leaf(t!.map!);

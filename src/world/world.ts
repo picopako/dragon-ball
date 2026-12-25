@@ -69,6 +69,8 @@ export class World {
     this.outdoors.add(lightSpill(a.portal));
     timechamber.root.add(lightSpill(a.void_portal));
     timechamber.root.visible = false;
+    // 前景拱门正挡在主光来路上，投影会盖住半个画面（概念图 05 的地面是亮的）
+    timechamber.root.traverse((o) => { if (o.name.startsWith('gateway')) o.castShadow = false; });
     if (tier.surface) this.mirror(timechamber.root);
     this.interiors = [
       a.palace_hall.position.clone().setY(a.palace_hall.position.y + 5),

@@ -11,6 +11,9 @@ import type { CloudMaps } from './textures';
 /** 云海底面高度；贴图高度加上去后云顶约在 530 m，贴着神殿碗底。 */
 const SEA_BASE = CLOUD_Y - 66;
 
+/** 塔顶脚下那层云海的底面，云顶约在 200 m，远低于观景台，俯看才像云而不是雪山。 */
+const DECK_SEA_BASE = 130;
+
 /** 云的统一配色（线性 HDR）：暗部淡紫灰，亮部奶油白，逆光边缘偏金。 */
 const PALETTE = /* glsl */ `
   const vec3 SHADE = vec3(0.40, 0.345, 0.38);
@@ -106,6 +109,8 @@ export class Clouds {
       uWhite: { value: 0 },
       /** 云海之上暗部偏暖（概念图 03），云下偏蓝（概念图 01 / 02）。 */
       uWarm: { value: 1 },
+      /** 云海不透明度：云上为 1；塔顶高度的脚下云层随高度淡入。 */
+      uSolid: { value: 1 },
     };
     this.sea = this.makeSea();
     this.sheet = this.makeSheet();
@@ -120,7 +125,7 @@ export class Clouds {
       uniforms: this.shared,
       vertexShader: /* glsl */ `
         uniform sampler2D uSea;
-        uniform float uTime;
+        uniform float uTime, uWarm;
         uniform vec3 uHead;
         varying vec3 vPos;
         void main() {
@@ -130,7 +135,7 @@ export class Clouds {
           vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
           float near = textureLod(uSea, (w.xz + drift) / 560.0, lod).r;
           float wide = textureLod(uSea, (w.xz + drift) / 3100.0 + 0.37, 5.0).r;
-          w.y += near * 64.0 * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0;
+          w.y += (near * 64.0 * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0) * mix(0.3, 1.0, uWarm); // 塔下那层压平，否则俯看像雪山
           // 镜头附近压低云面，贴着云飞时不会钻进网格里
           w.y = min(w.y, uHead.y - 9.0 + dist * 0.16);
           vPos = w.xyz;
@@ -138,7 +143,7 @@ export class Clouds {
         }`,
       fragmentShader: /* glsl */ `
         uniform sampler2D uSea;
-        uniform float uTime, uWhite;
+        uniform float uTime, uWhite, uSolid, uWarm;
         uniform vec3 uSun, uHead;
         varying vec3 vPos;
         ${PALETTE}
@@ -152,19 +157,21 @@ export class Clouds {
           view /= max(dist, 1.0);
           float light = near.g * mix(0.75, 1.25, wide.g);
           float open = near.b;
-          light = light * 0.56 + open * 0.42 + 0.10;
+          light = light * 0.72 + open * 0.36 - 0.02; // 受光与背光拉开，云海才有团块感
           // 神殿投在云上的影子
           vec2 fall = (vPos.xz + uSun.xz / uSun.y * (${LOOKOUT_Y.toFixed(1)} - vPos.y)) / 66.0;
-          light *= mix(0.42, 1.0, smoothstep(0.72, 1.25, length(fall)));
+          light *= mix(1.0, mix(0.42, 1.0, smoothstep(0.72, 1.25, length(fall))), uWarm);
           vec3 col = cloudColor(light, 0.25 + 0.5 * wide.r) * mix(0.84, 1.0, smoothstep(0.1, 0.6, open));
-          col *= vec3(1.06, 0.99, 0.84); // 午后暖光（概念图 03 的奶油金）
+          col *= mix(vec3(0.97, 0.98, 1.0), vec3(1.04, 0.94, 0.74), uWarm); // 云上午后暖光（概念图 03 的奶油金），塔顶偏白
           // 逆光看去，薄的云顶透出金边
           float back = pow(max(dot(view, normalize(uSun * vec3(1.0, 0.35, 1.0))), 0.0), 3.0);
           col += vec3(0.95, 0.66, 0.34) * back * smoothstep(0.45, 0.85, near.r) * (1.0 - near.g) * 0.5;
-          col = mix(col, vec3(1.02, 0.95, 0.84), smoothstep(500.0, 2400.0, dist) * 0.6);
-          col = mix(col, HAZE, smoothstep(1700.0, 4700.0, dist));
+          col = mix(col, vec3(1.02, 0.90, 0.70), smoothstep(700.0, 3000.0, dist) * 0.45);
+          col = mix(col, HAZE, smoothstep(2600.0, 4800.0, dist));
           col = mix(col, vec3(1.15, 1.13, 1.08), uWhite * smoothstep(0.0, 70.0, dist));
-          gl_FragColor = vec4(col, 1.0);
+          // 塔顶看下去，云谷处露出蓝色大地（概念图 02）
+          float solid = mix(smoothstep(0.40, 0.80, near.r * 0.7 + wide.r * 0.7) * uSolid * 0.94, 1.0, uWarm);
+          gl_FragColor = vec4(col, solid);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -172,7 +179,7 @@ export class Clouds {
     const mesh = new Mesh(polarGrid(132, 190, 10, 4950), material);
     mesh.position.y = SEA_BASE;
     mesh.frustumCulled = false;
-    mesh.renderOrder = 50; // 建筑之后、天空之前，被遮住的部分不着色
+    mesh.renderOrder = 50;
     return mesh;
   }
 
@@ -234,7 +241,7 @@ export class Clouds {
           // 光穿过薄处：逆光时整圈透亮，侧光时朝阳一侧的边缘也泛出暖色
           float back = pow(max(-vSun.z, 0.0), 1.5) + 0.35 * side * k.x;
           col += vec3(1.25, 0.98, 0.66) * back * (1.0 - smoothstep(0.25, 0.95, a.a)) * 0.75;
-          col = mix(col, HAZE * 1.12, smoothstep(900.0, 4200.0, dist) * 0.7);
+          col = mix(col, uWarm > 0.5 ? vec3(0.95, 0.86, 0.74) : HAZE * 1.12, smoothstep(900.0, 4200.0, dist) * 0.55);
           gl_FragColor = vec4(col, alpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -316,7 +323,15 @@ export class Clouds {
   }
 
   update(time: number, camera: Vector3, high: boolean) {
-    this.sea.visible = this.above.mesh.visible = high;
+    // 塔顶高度也铺一层较低的云海；只在 High 档，且低于云层时完全不画
+    const deck = high ? 1 : this.tier.surface === 2 ? smoothstep(222, 288, camera.y) : 0;
+    this.above.mesh.visible = high;
+    this.sea.visible = deck > 0;
+    this.shared.uSolid.value = deck;
+    this.sea.position.y = high ? SEA_BASE : DECK_SEA_BASE;
+    // 不透明时在天空之前画，被它遮住的天空不着色；半透明时必须在天空之后
+    this.sea.renderOrder = high ? 50 : 140;
+    (this.sea.material as ShaderMaterial).transparent = !high;
     this.sheet.visible = this.below.mesh.visible = !high;
     this.sea.position.x = camera.x;
     this.sea.position.z = camera.z;

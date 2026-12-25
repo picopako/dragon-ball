@@ -3,6 +3,7 @@ import type { Input } from '../core/input';
 import { clamp, damp, lookDir, wrapAngle } from '../core/math';
 import type { Actor } from '../world/actor';
 import type { World } from '../world/world';
+import { Trail } from './trail';
 
 const BOUNDS = 900;
 const CEILING = 900;
@@ -11,6 +12,8 @@ const CEILING = 900;
 export class Nimbus {
   readonly root = new Group();
   readonly velocity = new Vector3();
+  readonly trail = new Trail();
+  private readonly tail = new Vector3();
   yaw = 0;
   pitch = 0;
   private readonly model: Group;
@@ -85,5 +88,7 @@ export class Nimbus {
     const puff = 1 + Math.sin(time * 3.1) * 0.012;
     this.model.scale.set(puff, 2 - puff, puff);
     this.rider.update(dt, time);
+    this.trail.update(this.forward(this.tail).multiplyScalar(-2.6).add(this.position));
+    this.trail.mesh.visible &&= this.root.visible;
   }
 }

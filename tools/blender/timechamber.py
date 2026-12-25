@@ -21,9 +21,9 @@ def hourglass(b, c, x, y):
     prof = [(1.75, .8), (1.85, 1.6), (1.7, 2.8), (1.15, 3.8), (.42, 4.5), (.22, 4.7), (.42, 4.9), (1.15, 5.6),
             (1.7, 6.6), (1.85, 7.8), (1.75, 8.6)]
     b.lathe('crystal', prof, 32, local=m)
-    b.lathe('paint', [(1.6, .85), (1.62, 1.5), (1.1, 2.1), (0, 2.9)], 28, color='#f0b03a', local=m)
-    b.lathe('paint', [(0, 4.72), (.18, 4.72), (.95, 5.6), (1.35, 6.3), (.8, 6.15), (0, 5.8)], 28, color='#f0b03a', local=m)
-    b.cyl('paint', .035, .035, 2.8, 4.75, 6, x, y, '#f0b03a')
+    b.lathe('paint', [(1.6, .85), (1.62, 1.5), (1.1, 2.1), (0, 2.9)], 28, color='#ffae1c', local=m)
+    b.lathe('paint', [(0, 4.72), (.18, 4.72), (.95, 5.6), (1.35, 6.3), (.8, 6.15), (0, 5.8)], 28, color='#ffae1c', local=m)
+    b.cyl('paint', .035, .035, 2.8, 4.75, 6, x, y, '#ffae1c')
     for i in range(4):
         a = PI / 4 + TAU * i / 4
         px, py = x + 2.05 * math.cos(a), y + 2.05 * math.sin(a)
@@ -180,8 +180,10 @@ def build():
     quarters(b, c)
     hourglass(b, c, -11.2, -4.5)
     hourglass(b, c, 11.2, -4.5)
-    gateway(b, c)
     b.build(ao=1.4)
+    g = Builder('gateway')
+    gateway(g, c)
+    g.build(ao=1.4)
     c.build()
     export('timechamber.glb')
 
