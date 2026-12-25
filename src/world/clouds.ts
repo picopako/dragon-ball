@@ -1,13 +1,25 @@
 import {
-  BufferGeometry, CircleGeometry, Color, DoubleSide, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh,
-  MeshLambertMaterial, Quaternion, ShaderMaterial, Vector3,
+  BufferGeometry, CircleGeometry, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedBufferGeometry,
+  InstancedInterleavedBuffer, InterleavedBufferAttribute, Mesh, PlaneGeometry, ShaderMaterial, Vector3,
 } from 'three';
-import { CLOUD_HALF, CLOUD_Y, SUN_DIR } from '../core/config';
+import { CLOUD_HALF, CLOUD_Y, LOOKOUT_Y, SUN_DIR } from '../core/config';
 import { seeded, smoothstep } from '../core/math';
 import { TIERS, type Tier } from '../core/quality';
-import { cloudTexture } from './cloudTexture';
+import type { CloudMaps } from './textures';
 
-const CREAM = new Color('#fff3da');
+/** 云海底面高度；贴图高度加上去后云顶约在 530 m，贴着神殿碗底。 */
+const SEA_BASE = CLOUD_Y - 66;
+
+/** 云的统一配色（线性 HDR）：暗部淡紫灰，亮部奶油白，逆光边缘偏金。 */
+const PALETTE = /* glsl */ `
+  const vec3 SHADE = vec3(0.40, 0.345, 0.38);
+  const vec3 WARM = vec3(0.92, 0.68, 0.40);
+  const vec3 LIGHT = vec3(1.75, 1.52, 1.12);
+  const vec3 HAZE = vec3(0.80, 0.86, 0.94);
+  vec3 cloudColor(float light, float warmth) {
+    vec3 low = mix(SHADE, WARM, warmth);
+    return mix(mix(low, WARM * 1.12, smoothstep(0.0, 0.45, light) * 0.75), LIGHT, smoothstep(0.18, 0.95, light));
+  }`;
 
 /** 以镜头为中心的极坐标网格：近处细、远处粗，直达地平线。 */
 function polarGrid(rings: number, segments: number, inner: number, outer: number) {
@@ -32,175 +44,263 @@ function polarGrid(rings: number, segments: number, inner: number, outer: number
   return g;
 }
 
+interface Puff { x: number; y: number; z: number; size: number; cell: number; alpha: number; /** 1 = 只在塔顶高度附近出现 */ high: number }
+
+/** 一组朝向镜头的积云面片：六向光照贴图按太阳方向混合，远处先画。 */
+class PuffField {
+  readonly mesh: Mesh<InstancedBufferGeometry, ShaderMaterial>;
+  private readonly data: Float32Array;
+  private readonly buffer: InstancedInterleavedBuffer;
+  private readonly last = new Vector3(Infinity, 0, 0);
+  private lastCount = -1;
+
+  constructor(private readonly puffs: Puff[], material: ShaderMaterial) {
+    const g = new InstancedBufferGeometry();
+    const quad = new PlaneGeometry(1, 1);
+    g.setAttribute('position', quad.attributes.position);
+    g.setIndex(quad.index);
+    this.data = new Float32Array(puffs.length * 8);
+    this.buffer = new InstancedInterleavedBuffer(this.data, 8, 1).setUsage(DynamicDrawUsage) as InstancedInterleavedBuffer;
+    g.setAttribute('aPlace', new InterleavedBufferAttribute(this.buffer, 4, 0));
+    g.setAttribute('aLook', new InterleavedBufferAttribute(this.buffer, 4, 4));
+    this.mesh = new Mesh(g, material);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 200; // 天空之后，叠在云海与远景之上
+  }
+
+  /** 只在镜头移动较多时重新排序；数量按档位截取，前面的是最重要的几朵。 */
+  update(camera: Vector3, share: number) {
+    const count = Math.ceil(this.puffs.length * share);
+    if (count === this.lastCount && this.last.distanceToSquared(camera) < 9) return;
+    this.last.copy(camera);
+    this.lastCount = count;
+    const d2 = (p: Puff) => (p.x - camera.x) ** 2 + (p.y - camera.y) ** 2 + (p.z - camera.z) ** 2;
+    this.puffs.slice(0, count).sort((a, b) => d2(b) - d2(a)).forEach((p, i) => {
+      this.data.set([p.x, p.y, p.z, p.size, p.cell, p.alpha, p.high, 0], i * 8);
+    });
+    this.buffer.needsUpdate = true;
+    this.mesh.geometry.instanceCount = count;
+  }
+}
+
 /**
- * 云不用粒子，分三部分：
- *  1. 云海：一张不透明的起伏网格，只在云上可见，没有半透明叠加的填充开销；
- *  2. 薄云：从云下仰望时的一两层半透明面片；
- *  3. 积云：Blender 生成的网格，云上半沉在云海里并堆成天际云墙，云下环绕塔身。
+ * 云分三部分，明暗全部来自离线烘焙，运行时没有光线步进：
+ *  1. 云海：不透明的起伏网格，团块高度、自阴影、谷底遮蔽都在贴图里，两种尺度叠加出近高远平的层次；
+ *  2. 积云：体积云渲染成的面片，立在云海上打破轮廓，云下则环绕塔身；
+ *  3. 薄云：从云下仰望时的一层半透明面片。
  */
 export class Clouds {
   readonly group = new Group();
   private readonly sea: Mesh;
-  private readonly sheets: Mesh[] = [];
-  private readonly above: InstancedMesh[] = [];
-  private readonly below: InstancedMesh[] = [];
-  private readonly shared = {
-    uNoise: { value: cloudTexture() },
-    uTime: { value: 0 },
-    uSun: { value: SUN_DIR },
-    /** 穿云程度，越大越白。 */
-    uWhite: { value: 0 },
-  };
+  private readonly sheet: Mesh;
+  private readonly above: PuffField;
+  private readonly below: PuffField;
+  private readonly shared;
 
-  constructor(models: Group, private readonly tier: Tier) {
+  constructor(maps: CloudMaps, private readonly tier: Tier) {
+    this.shared = {
+      uSea: { value: maps.sea }, uA: { value: maps.puffA }, uB: { value: maps.puffB },
+      uTime: { value: 0 }, uSun: { value: SUN_DIR }, uHead: { value: new Vector3() },
+      /** 穿云程度，越大越白。 */
+      uWhite: { value: 0 },
+    };
     this.sea = this.makeSea();
-    this.group.add(this.sea);
-    this.addSheets(tier.sheets);
-    this.addCumulus(models, TIERS.high.cumulus);
+    this.sheet = this.makeSheet();
+    const material = this.puffMaterial();
+    this.above = new PuffField(this.scatterAbove(TIERS.high.puffs), material);
+    this.below = new PuffField(this.scatterBelow(TIERS.high.puffs), material);
+    this.group.add(this.sea, this.sheet, this.above.mesh, this.below.mesh);
   }
 
   private makeSea() {
     const material = new ShaderMaterial({
       uniforms: this.shared,
       vertexShader: /* glsl */ `
-        uniform sampler2D uNoise;
+        uniform sampler2D uSea;
         uniform float uTime;
+        uniform vec3 uHead;
         varying vec3 vPos;
         void main() {
           vec4 w = modelMatrix * vec4(position, 1.0);
           float dist = length(position.xz);
-          float lod = clamp(log2(max(dist, 1.0) * 0.02), 0.0, 5.0);
-          vec2 drift = vec2(uTime * 1.2, uTime * 0.5);
-          float big = textureLod(uNoise, (w.xz + drift) / 820.0, lod).r;
-          float small = textureLod(uNoise, (w.xz - drift * 0.4) / 290.0 + 0.37, lod + 1.0).r;
-          w.y += big * 92.0 + small * 26.0;
+          float lod = clamp(log2(max(dist, 1.0) * 0.034), 0.0, 5.0);
+          vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
+          float near = textureLod(uSea, (w.xz + drift) / 560.0, lod).r;
+          float wide = textureLod(uSea, (w.xz + drift) / 3100.0 + 0.37, 5.0).r;
+          w.y += near * 92.0 * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0;
           // 镜头附近压低云面，贴着云飞时不会钻进网格里
-          w.y = min(w.y, cameraPosition.y - 9.0 + dist * 0.16);
+          w.y = min(w.y, uHead.y - 9.0 + dist * 0.16);
           vPos = w.xyz;
           gl_Position = projectionMatrix * viewMatrix * w;
         }`,
       fragmentShader: /* glsl */ `
-        uniform sampler2D uNoise;
+        uniform sampler2D uSea;
         uniform float uTime, uWhite;
-        uniform vec3 uSun;
+        uniform vec3 uSun, uHead;
         varying vec3 vPos;
+        ${PALETTE}
         void main() {
-          vec2 drift = vec2(uTime * 1.2, uTime * 0.5);
-          vec4 big = texture2D(uNoise, (vPos.xz + drift) / 820.0, 1.6);
-          vec4 small = texture2D(uNoise, (vPos.xz - drift * 0.4) / 290.0 + 0.37, 1.2);
-          vec2 slope = (big.gb - 0.5) * 3.0 + (small.gb - 0.5) * 1.7;
-          vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
-          float height = big.r * 0.78 + small.r * 0.22;
-          // 低谷被周围云团遮挡，压暗；云顶全亮，拉开团块
-          float lit = smoothstep(0.1, 0.95, dot(n, uSun)) * smoothstep(0.10, 0.52, height);
-          // 谷底透出暖灰与淡紫，云顶是带奶油色的亮白（概念图 03）
-          vec3 shade = mix(vec3(0.30, 0.26, 0.30), vec3(0.66, 0.54, 0.42), smoothstep(0.08, 0.58, height));
-          vec3 light = mix(vec3(0.84, 0.70, 0.49), vec3(1.0, 0.94, 0.78), smoothstep(0.25, 0.62, height));
-          vec3 col = mix(shade, light, lit);
-          float dist = distance(vPos, cameraPosition);
-          col = mix(col, vec3(0.86, 0.80, 0.70), smoothstep(900.0, 4600.0, dist) * 0.7);
-          col = mix(col, vec3(0.97, 0.96, 0.92), uWhite * smoothstep(0.0, 70.0, dist));
+          vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
+          vec2 p = vPos.xz + drift;
+          vec4 near = texture2D(uSea, p / 560.0);
+          vec4 wide = textureLod(uSea, p / 3100.0 + 0.37, 5.0);
+          vec4 fine = texture2D(uSea, p / 173.0 + 0.61);
+          vec3 view = vPos - uHead;
+          float dist = length(view);
+          view /= max(dist, 1.0);
+          float light = near.g * mix(0.75, 1.25, wide.g);
+          light *= mix(1.0, 0.72 + 0.5 * fine.g, 1.0 - smoothstep(300.0, 1100.0, dist));
+          float open = near.b;
+          light = light * smoothstep(0.12, 0.62, open) * 0.92 + open * 0.10;
+          // 神殿投在云上的影子
+          vec2 fall = (vPos.xz + uSun.xz / uSun.y * (${LOOKOUT_Y.toFixed(1)} - vPos.y)) / 66.0;
+          light *= mix(0.42, 1.0, smoothstep(0.72, 1.25, length(fall)));
+          vec3 col = cloudColor(light, 0.25 + 0.5 * wide.r) * mix(0.66, 1.0, smoothstep(0.1, 0.6, open));
+          // 逆光看去，薄的云顶透出金边
+          float back = pow(max(dot(view, normalize(uSun * vec3(1.0, 0.35, 1.0))), 0.0), 3.0);
+          col += vec3(0.95, 0.66, 0.34) * back * smoothstep(0.45, 0.85, near.r) * (1.0 - near.g) * 0.5;
+          col = mix(col, vec3(1.02, 0.95, 0.84), smoothstep(700.0, 3000.0, dist) * 0.55);
+          col = mix(col, HAZE, smoothstep(2400.0, 4900.0, dist) * 0.75);
+          col = mix(col, vec3(1.15, 1.13, 1.08), uWhite * smoothstep(0.0, 70.0, dist));
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
     });
-    const mesh = new Mesh(polarGrid(84, 132, 10, 4900), material);
-    mesh.position.y = CLOUD_Y - 52;
+    const mesh = new Mesh(polarGrid(132, 190, 10, 4950), material);
+    mesh.position.y = SEA_BASE;
     mesh.frustumCulled = false;
     mesh.renderOrder = 50; // 建筑之后、天空之前，被遮住的部分不着色
     return mesh;
   }
 
-  private addSheets(count: number) {
-    const geometry = new CircleGeometry(4800, 64).rotateX(-Math.PI / 2);
-    for (let i = 0; i < count; i++) {
-      const material = new ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        side: DoubleSide,
-        uniforms: { ...this.shared, uLayer: { value: i } },
-        vertexShader: /* glsl */ `
-          varying vec3 vPos;
-          void main() {
-            vec4 w = modelMatrix * vec4(position, 1.0);
-            vPos = w.xyz;
-            gl_Position = projectionMatrix * viewMatrix * w;
-          }`,
-        fragmentShader: /* glsl */ `
-          uniform sampler2D uNoise;
-          uniform float uTime, uLayer;
-          varying vec3 vPos;
-          void main() {
-            vec2 w = vec2(uTime * 1.6, uTime * 0.7);
-            float n = texture2D(uNoise, (vPos.xz + w) / 2100.0 + uLayer * 0.31).a * 0.62
-                    + texture2D(uNoise, (vPos.xz - w * 0.6) / 520.0 + 0.37).a * 0.38;
-            float dist = distance(vPos, cameraPosition);
-            float a = smoothstep(0.53, 0.70, n) * 0.62;
-            a *= smoothstep(1.0, 16.0, abs(cameraPosition.y - vPos.y));
-            a *= 1.0 - smoothstep(1800.0, 4000.0, dist);
-            if (a < 0.004) discard;
-            gl_FragColor = vec4(mix(vec3(0.98, 0.98, 0.98), vec3(0.72, 0.80, 0.92), smoothstep(0.64, 0.82, n)), a);
-            #include <tonemapping_fragment>
-            #include <colorspace_fragment>
-          }`,
-      });
-      const mesh = new Mesh(geometry, material);
-      mesh.position.y = CLOUD_Y - CLOUD_HALF + i * 30;
-      mesh.renderOrder = 1 + i;
-      this.sheets.push(mesh);
-      this.group.add(mesh);
-    }
+  private puffMaterial() {
+    return new ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: this.shared,
+      vertexShader: /* glsl */ `
+        attribute vec4 aPlace, aLook;
+        uniform vec3 uSun, uHead;
+        uniform float uTime;
+        varying vec2 vUv, vCellUv;
+        varying vec3 vSun, vWorld;
+        varying float vAlpha, vFlip;
+        void main() {
+          vec3 c = aPlace.xyz;
+          c.xz += vec2(sin(uTime * 0.013 + c.x), cos(uTime * 0.011 + c.z)) * aPlace.w * 0.05;
+          vec3 f = normalize(uHead - c);
+          vec3 r = normalize(cross(vec3(0.0, 1.0, 0.0), f));
+          vec3 u = normalize(mix(vec3(0.0, 1.0, 0.0), cross(f, r), 0.75));
+          vec3 w = c + (r * position.x + u * (position.y + 0.30)) * aPlace.w;
+          vWorld = w;
+          vUv = position.xy + 0.5;
+          float cell = mod(aLook.x, 8.0);
+          vFlip = step(7.5, aLook.x);
+          vec2 q = vUv;
+          if (vFlip > 0.5) q.x = 1.0 - q.x;
+          vCellUv = (vec2(mod(cell, 4.0), floor(cell / 4.0)) + clamp(q, 0.004, 0.996)) / vec2(4.0, 2.0);
+          vSun = vec3(dot(uSun, r), dot(uSun, u), dot(uSun, f));
+          vAlpha = aLook.y * mix(1.0, smoothstep(185.0, 270.0, uHead.y), aLook.z);
+          gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uA, uB;
+        uniform vec3 uHead, uSun;
+        uniform float uWhite;
+        varying vec2 vUv, vCellUv;
+        varying vec3 vSun, vWorld;
+        varying float vAlpha, vFlip;
+        ${PALETTE}
+        void main() {
+          vec4 a = texture2D(uA, vCellUv);
+          float dist = distance(vWorld, uHead);
+          float alpha = a.a * vAlpha * smoothstep(22.0, 110.0, dist) * (1.0 - uWhite * 0.9);
+          if (alpha < 0.004) discard;
+          vec3 b = texture2D(uB, vCellUv).rgb;
+          float side = (vSun.x > 0.0) == (vFlip < 0.5) ? a.r : a.g;
+          vec3 k = vSun * vSun;
+          float light = side * k.x + (vSun.y > 0.0 ? a.b : b.b) * k.y + (vSun.z > 0.0 ? b.r : b.g) * k.z;
+          light = light * 0.86 + a.b * 0.16;
+          light = smoothstep(0.10, 0.88, light);
+          // 积云的暗面映着天光，偏淡蓝紫；受光面是奶油白（概念图 02）
+          vec3 col = mix(vec3(0.46, 0.50, 0.66), vec3(0.98, 0.84, 0.66), smoothstep(0.0, 0.5, light));
+          col = mix(col, LIGHT, smoothstep(0.3, 0.95, light));
+          // 逆光时边缘最薄处透亮
+          float back = pow(max(-vSun.z, 0.0), 2.0);
+          col += vec3(1.25, 0.98, 0.66) * back * (1.0 - smoothstep(0.25, 0.95, a.a)) * 0.7;
+          col = mix(col, HAZE * 1.08, smoothstep(900.0, 4200.0, dist) * 0.62);
+          gl_FragColor = vec4(col, alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
   }
 
-  private addCumulus(models: Group, count: number) {
-    const sources: Mesh[] = [];
-    models.traverse((o) => { if (o instanceof Mesh) sources.push(o); });
+  /** 云上：天际云墙、中景云垛、碗底附近的几缕薄云。交错排列，低档截取前若干朵时三类都有。 */
+  private scatterAbove(count: number) {
     const rnd = seeded(17);
-    const material = new MeshLambertMaterial({ vertexColors: true, transparent: true, fog: false, emissive: '#b9c4dc', emissiveIntensity: 0.3 });
-    // 用云贴图的坡度扰动法线，补出团絮细节；贴近镜头时淡出
-    material.onBeforeCompile = (shader) => {
-      shader.uniforms.uNoise = this.shared.uNoise;
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vLocal;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLocal = position;');
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform sampler2D uNoise;\nvarying vec3 vLocal;')
-        .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
-          vec4 pa = texture2D(uNoise, vLocal.xy * 0.034);
-          vec4 pb = texture2D(uNoise, vLocal.zy * 0.034 + 0.43);
-          vec2 bump = (pa.gb - 0.5) + (pb.gb - 0.5);
-          normal = normalize(normal + vec3(-bump.x, bump.y, 0.0) * 0.8);
-          diffuseColor.rgb *= mix(vec3(0.70, 0.75, 0.86), vec3(1.04), smoothstep(0.22, 0.62, (pa.r + pb.r) * 0.5));`)
-        .replace('#include <opaque_fragment>', /* glsl */ `
-          diffuseColor.a *= smoothstep(5.0, 45.0, length(vViewPosition));
-          #include <opaque_fragment>`);
-    };
-    const per = Math.ceil(count / sources.length);
-    const q = new Quaternion(), up = new Vector3(0, 1, 0), p = new Vector3(), scale = new Vector3();
-    const scatter = (source: Mesh, order: number, high: boolean) => {
-      const mesh = new InstancedMesh(source.geometry, material, per);
-      for (let i = 0; i < per; i++) {
-        const bank = i % 2 === 0; // 一半堆在天际，一半散在近处
-        const a = rnd() * Math.PI * 2;
-        const d = high ? (bank ? 1700 + rnd() * 1500 : 260 + rnd() * 700) : bank ? 950 + rnd() * 800 : 210 + rnd() * 360;
-        const s = high ? (bank ? 15 + rnd() * 16 : 4.5 + rnd() * 6) : bank ? 15 + rnd() * 17 : 3.6 + rnd() * 4.6;
-        const y = high ? CLOUD_Y + (bank ? 20 : -2) + rnd() * 18 : bank ? 70 + rnd() * 170 : 150 + rnd() * 140;
-        p.set(Math.cos(a) * d, y, Math.sin(a) * d);
-        q.setFromAxisAngle(up, rnd() * 6.28);
-        mesh.setMatrixAt(i, new Matrix4().compose(p, q, scale.set(s, s * (0.85 + rnd() * 0.3), s)));
-        if (high) mesh.setColorAt(i, CREAM);
-        else mesh.setColorAt(i, new Color('#ffffff'));
-      }
-      mesh.frustumCulled = false;
-      mesh.renderOrder = order;
-      (high ? this.above : this.below).push(mesh);
-      this.group.add(mesh);
-    };
-    sources.forEach((source, k) => {
-      scatter(source, 8 + k * 0.1, true);
-      scatter(source, 8 + k * 0.1, false);
+    return Array.from({ length: count }, (_, i): Puff => {
+      const kind = i % 5, a = rnd() * Math.PI * 2;
+      const [d, size, y, alpha] = kind < 2 ? [1700 + rnd() * 2300, 260 + rnd() * 460, SEA_BASE + 92, 1]
+        : kind < 4 ? [210 + rnd() ** 1.3 * 1300, 70 + rnd() * 150, SEA_BASE + 84 + rnd() * 26, 1]
+          : [92 + rnd() * 90, 46 + rnd() * 46, 512 + rnd() * 34, 0.85];
+      return { x: Math.cos(a) * d, y, z: Math.sin(a) * d, size, cell: Math.floor(rnd() * 16), alpha, high: 0 };
     });
+  }
+
+  /** 云下：天际积云、绕塔云朵，以及只在塔顶高度出现的脚下云层。 */
+  private scatterBelow(count: number) {
+    const rnd = seeded(23);
+    return Array.from({ length: count }, (_, i): Puff => {
+      const kind = i % 6, a = rnd() * Math.PI * 2;
+      const [d, size, y, high] = kind < 2 ? [1100 + rnd() * 1500, 420 + rnd() * 620, 60 + rnd() * 90, 0]
+        : kind === 2 ? [190 + rnd() * 620, 70 + rnd() * 120, 200 + rnd() * 120, 0]
+          : this.floor(rnd() ** 1.4 * 1250, rnd);
+      return { x: Math.cos(a) * d, y, z: Math.sin(a) * d, size, cell: Math.floor(rnd() * 16), alpha: 1, high };
+    });
+  }
+
+  /** 塔顶脚下的云层：越远越大，云顶低于观景台。 */
+  private floor(out: number, rnd: () => number) {
+    const size = 75 + out * 0.17 + rnd() * 70;
+    return [80 + out, size, 250 - size * 0.62 - rnd() * 60, 1];
+  }
+
+  private makeSheet() {
+    const material = new ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+      uniforms: this.shared,
+      vertexShader: /* glsl */ `
+        varying vec3 vPos;
+        void main() {
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          vPos = w.xyz;
+          gl_Position = projectionMatrix * viewMatrix * w;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uSea;
+        uniform float uTime;
+        uniform vec3 uHead;
+        varying vec3 vPos;
+        void main() {
+          vec2 w = vec2(uTime * 1.6, uTime * 0.7);
+          float n = texture2D(uSea, (vPos.xz + w) / 2300.0).a * 0.62 + texture2D(uSea, (vPos.xz - w * 0.6) / 620.0 + 0.37).a * 0.38;
+          float dist = distance(vPos, uHead);
+          float a = smoothstep(0.53, 0.68, n) * 0.6;
+          a *= smoothstep(1.0, 16.0, abs(uHead.y - vPos.y)) * (1.0 - smoothstep(1500.0, 3600.0, dist));
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(mix(vec3(1.25, 1.22, 1.15), vec3(0.72, 0.78, 0.92), smoothstep(0.6, 0.8, n)), a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    const mesh = new Mesh(new CircleGeometry(4200, 64).rotateX(-Math.PI / 2), material);
+    mesh.position.y = CLOUD_Y - CLOUD_HALF;
+    mesh.renderOrder = 150;
+    return mesh;
   }
 
   /** 相机处于云层内部的程度（0..1），用于白雾与闪白。 */
@@ -210,17 +310,13 @@ export class Clouds {
   }
 
   update(time: number, camera: Vector3, high: boolean) {
-    this.sea.visible = high;
+    this.sea.visible = this.above.mesh.visible = high;
+    this.sheet.visible = this.below.mesh.visible = !high;
     this.sea.position.x = camera.x;
     this.sea.position.z = camera.z;
-    this.sheets.forEach((m, i) => (m.visible = !high && i < this.tier.sheets));
-    for (const [set, on] of [[this.above, high], [this.below, !high]] as const) {
-      for (const m of set) {
-        m.visible = on;
-        m.count = Math.min(m.instanceMatrix.count, Math.ceil(this.tier.cumulus / set.length));
-      }
-    }
+    (high ? this.above : this.below).update(camera, this.tier.puffs / TIERS.high.puffs);
     this.shared.uTime.value = time;
+    this.shared.uHead.value.copy(camera);
     this.shared.uWhite.value = smoothstep(0, 0.8, Clouds.density(camera.y));
   }
 }

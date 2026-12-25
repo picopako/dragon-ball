@@ -17,6 +17,8 @@ import random
 import bmesh
 import bpy
 import numpy as np
+
+import textures
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
@@ -36,26 +38,29 @@ def srgb(hex_color):
     return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
 
 
-# 名称: (颜色, 粗糙度, 金属度, 额外选项)
+# 名称: (颜色, 粗糙度, 金属度, 额外选项)。带 tex 的见 textures.py，颜色写进顶点色后与贴图相乘
 PALETTE = {
-    'wall': ('#fbf6ec', .82, 0, {}),
-    'white': ('#fffaf0', .7, 0, {}),
-    'tile': ('#ffffff', .55, 0, {'tex': 'tile'}),
-    'terracotta': ('#b8795a', .7, 0, {}),
-    'sand': ('#e3d3b4', .8, 0, {}),
-    'trim': ('#d9bf86', .8, 0, {}),          # 铺装里的浅金线
-    'blush': ('#e2c0a4', .8, 0, {}),
-    'teal': ('#3f8ea6', .5, 0, {}),
+    'wall': ('#fffaf0', .8, 0, {}),
+    'white': ('#fffdf6', .7, 0, {}),
+    'tile': ('#ffffff', .55, 0, {}),
+    'terracotta': ('#c67a50', .7, 0, {}),
+    'sand': ('#ead9b6', .8, 0, {}),
+    'trim': ('#dcb96e', .8, 0, {}),          # 铺装里的浅金线
+    'blush': ('#e6bd9a', .8, 0, {}),
+    'teal': ('#2f7f92', .5, 0, {}),
     'foam': ('#d8effa', .4, 0, {}),
-    'gold': ('#cc9c48', .32, .75, {}),
-    'dome': ('#66b8cc', .42, .1, {}),        # 概念图 03 的青绿琉璃
-    'grass': ('#6fae3c', 1, 0, {}),
-    'stone': ('#ffffff', .9, 0, {'tex': 'stone'}),
-    'glass': ('#40566e', .15, .1, {'double': True}),
+    'gold': ('#ffffff', .32, .75, {}),
+    'dome': ('#5cc0c8', .42, .1, {}),        # 概念图 03 的青绿琉璃
+    'cobalt': ('#4f86cc', .42, .1, {}),      # 概念图 05 的蓝琉璃
+    'grass': ('#86b54a', 1, 0, {}),
+    'stone': ('#ffffff', .9, 0, {}),
+    'relief': ('#ffffff', .9, 0, {}),
+    'rock': ('#ffffff', .9, 0, {}),
+    'glass': ('#2c4460', .15, .1, {}),
     'dark': ('#3a2d28', .8, 0, {}),
-    'wood': ('#8a5a34', .8, 0, {}),
+    'wood': ('#c9925a', .8, 0, {}),
     'red': ('#c23b2c', .75, 0, {}),
-    'blue': ('#4272b4', .6, 0, {}),
+    'blue': ('#3a69b0', .6, 0, {}),
     'leaf': ('#ffffff', .75, 0, {'double': True}),
     'soil': ('#6a4a32', 1, 0, {}),
     'lamp': ('#fff1c4', .5, 0, {'emit': 3.0}),
@@ -68,15 +73,16 @@ PALETTE = {
     'cloth': ('#ffffff', .9, 0, {'double': True}),
 }
 
-
-# 性能约定：纯色哑光材质全部并入 matte（颜色写进顶点色），运行时只剩 8 种场景材质：
-# matte / tile / stone / gold / glow / leaf / crystal / cloud
-TARGET = {k: 'matte' for k in ('wall', 'white', 'trim', 'blush', 'teal', 'foam', 'terracotta', 'sand', 'dome', 'glass', 'dark', 'wood', 'red', 'blue',
-                               'soil', 'grass', 'water', 'paint', 'ground', 'cloth')}
-TARGET.update(lamp='glow', portal='glow')
-PALETTE['matte'] = ('#ffffff', .8, 0, {})
+# 性能约定：同类颜色并入同一张贴图的材质（颜色写进顶点色）。运行时的场景材质为
+# matte / plaster / tile / stone / relief / roof / gold / wood / rock / grass / leaf / glow / crystal / cloud
+TARGET = {k: 'matte' for k in ('teal', 'foam', 'glass', 'dark', 'red', 'blue', 'soil', 'water', 'paint', 'cloth')}
+TARGET.update({k: 'plaster' for k in ('wall', 'white', 'sand', 'trim', 'blush', 'terracotta')})
+TARGET.update(dome='roof', cobalt='roof', ground='grass', lamp='glow', portal='glow')
+for _name in ('matte', 'plaster', 'roof'):
+    PALETTE[_name] = ('#ffffff', .8, 0, {})
 PALETTE['glow'] = ('#ffffff', .5, 0, {})
-TINTED = ('matte', 'leaf', 'glow', 'cloud')      # 颜色来自顶点色，导出时必须带 COLOR_0
+UNTINTED = ('crystal',)                          # 其余材质导出时都必须带 COLOR_0（颜色与环境光遮蔽）
+SIZE = {'tile': 4.0, 'stone': 6.0, 'plaster': 4.0, 'roof': 2.0, 'relief': 4.0, 'wood': 1.0, 'rock': 9.0, 'grass': 6.0, 'gold': 1.0}
 
 
 def reset():
@@ -85,44 +91,53 @@ def reset():
 
 
 # ---------------------------------------------------------------- 贴图与材质
-def _noise(n, cells, rng):
-    """可平铺的双线性值噪声。"""
-    g = rng.random((cells, cells))
-    t = np.arange(n) * cells / n
-    i = t.astype(int)
-    f = t - i
-    f = f * f * (3 - 2 * f)
-    a, b = g[i % cells], g[(i + 1) % cells]
-    row = a * (1 - f)[:, None] + b * f[:, None]
-    return row[:, i % cells] * (1 - f) + row[:, (i + 1) % cells] * f
-
-
-def make_texture(kind, n=512):
-    rng = np.random.default_rng(11)
-    fbm = sum(_noise(n, c, rng) * w for c, w in ((4, .4), (8, .3), (32, .2), (128, .1)))
-    y, x = np.mgrid[0:n, 0:n] / n
-    if kind == 'tile':          # 4x4 米一张，1 米方砖，奶白 / 米黄 / 浅粉随机混铺（概念图 04）
-        tones = np.array([[.97, .945, .89], [.95, .90, .81], [.985, .965, .925], [.91, .82, .69], [.96, .92, .85], [.94, .85, .76]])
-        pick = rng.choice(6, (4, 4), p=[.28, .2, .27, .09, .12, .04])
-        base = tones[pick[(y * 4).astype(int), (x * 4).astype(int)]]
-        qx, qy = (x * 4) % 1, (y * 4) % 1
-        edge = np.minimum(np.minimum(qx, 1 - qx), np.minimum(qy, 1 - qy))
-        col = base * (.93 + .13 * fbm[..., None])
-        col = np.where((edge < .018)[..., None], np.array([.74, .67, .57]), col)
-    else:                       # 大理石板：6 米一张，3 米见方，细灰纹
-        warp = np.abs(((x + y * .6) * 2 + fbm * 2.6) % 1 - .5)
-        vein = np.clip(1 - warp / .022, 0, 1) * np.clip(fbm * 2.4 - .8, 0, 1)
-        qx, qy = (x * 2) % 1, (y * 2) % 1
-        edge = np.minimum(np.minimum(qx, 1 - qx), np.minimum(qy, 1 - qy))
-        col = np.array([.965, .95, .92]) * (.90 + .16 * fbm)[..., None]
-        col = col * (1 - .16 * vein[..., None])
-        col = np.where((edge < .0065)[..., None], col * .74, col)
-    img = bpy.data.images.new(kind, n, n, alpha=False)
-    px = np.ones((n, n, 4), dtype=np.float32)
-    px[..., :3] = np.clip(col, 0, 1)
+def image(name, a, data=False):
+    h, w = a.shape[:2]
+    img = bpy.data.images.new(name, w, h, alpha=a.shape[2] == 4, is_data=data)
+    px = np.ones((h, w, 4), dtype=np.float32)
+    px[..., :a.shape[2]] = np.clip(a, 0, 1)
     img.pixels.foreach_set(px.ravel())
     img.pack()
     return img
+
+
+def library():
+    """materials.glb：每种贴图材质一个小方片，运行时只取其中的材质。"""
+    reset()
+    for i, name in enumerate([*textures.SURFACES, 'leaf']):
+        mat = material(name)
+        nodes, links = mat.node_tree.nodes, mat.node_tree.links
+        p = nodes.get('Principled BSDF')
+
+        def sample(a, tag, data):
+            t = nodes.new('ShaderNodeTexImage')
+            t.image = image(f'{name}_{tag}', a, data)
+            return t
+        if name == 'leaf':
+            t = sample(textures.leaf_atlas(), 'albedo', False)
+            links.new(t.outputs['Color'], p.inputs['Base Color'])
+            links.new(t.outputs['Alpha'], p.inputs['Alpha'])
+        else:
+            albedo, normal, rough = textures.SURFACES[name]()
+            links.new(sample(albedo, 'albedo', False).outputs['Color'], p.inputs['Base Color'])
+            nm = nodes.new('ShaderNodeNormalMap')
+            links.new(sample(normal, 'normal', True).outputs['Color'], nm.inputs['Color'])
+            links.new(nm.outputs['Normal'], p.inputs['Normal'])
+            # 粗糙度变化平缓，半分辨率足够；G 粗糙度、B 金属度，符合 glTF 约定
+            small = (rough[::2, ::2] + rough[1::2, ::2] + rough[::2, 1::2] + rough[1::2, 1::2]) / 4
+            metal = np.full_like(small, PALETTE[name][2] if name in PALETTE else 0)
+            split = nodes.new('ShaderNodeSeparateColor')
+            links.new(sample(np.stack([np.ones_like(small), small, metal], -1), 'orm', True).outputs['Color'], split.inputs['Color'])
+            links.new(split.outputs['Green'], p.inputs['Roughness'])
+            links.new(split.outputs['Blue'], p.inputs['Metallic'])
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([(i, 0, 0), (i + .9, 0, 0), (i + .9, 0, .9), (i, 0, .9)], [], [(0, 1, 2, 3)])
+        uv = mesh.uv_layers.new(name='UVMap').data
+        for k, q in enumerate(((0, 0), (1, 0), (1, 1), (0, 1))):
+            uv[k].uv = q
+        mesh.materials.append(mat)
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new(name, mesh))
+    export('materials.glb')
 
 
 def material(name):
@@ -137,10 +152,6 @@ def material(name):
     p.inputs['Base Color'].default_value = (*srgb(color), 1)
     p.inputs['Roughness'].default_value = rough
     p.inputs['Metallic'].default_value = metal
-    if 'tex' in opt:
-        t = nodes.new('ShaderNodeTexImage')
-        t.image = make_texture(opt['tex'])
-        mat.node_tree.links.new(t.outputs['Color'], p.inputs['Base Color'])
     if 'emit' in opt:
         p.inputs['Emission Color'].default_value = (*srgb(color), 1)
         p.inputs['Emission Strength'].default_value = opt['emit']
@@ -165,8 +176,9 @@ class Builder:
         self.m = Matrix.Translation((x, y, z)) @ Matrix.Rotation(rot, 4, 'Z') @ Matrix.Scale(scale, 4)
         return self
 
-    def add(self, mat, verts, faces, color=None, local=None):
-        p = self.parts.setdefault(mat, {'v': [], 'f': [], 'c': []})
+    def add(self, mat, verts, faces, color=None, local=None, uvs=None, normals=None):
+        """uvs: 与 faces 对应的逐角 UV；normals: 逐顶点的自定义法线（叶片用）。"""
+        p = self.parts.setdefault(mat, {'v': [], 'f': [], 'c': [], 'uv': [], 'n': []})
         base = len(p['v'])
         m = self.m @ local if local else self.m
         for v in verts:
@@ -174,11 +186,17 @@ class Builder:
             c = color(v) if callable(color) else (srgb(color) if color else (1, 1, 1))
             p['c'].append((*c, 1))
             p['v'].append(m @ v)
+        turn = m.to_3x3()
+        p['n'].extend([(turn @ Vector(n)).normalized() for n in normals] if normals else [None] * len(verts))
+        p['uv'].extend(uvs or [None] * len(faces))
         p['f'].extend(tuple(base + i for i in f) for f in faces)
 
     # ---- 基本体 ----
-    def lathe(self, mat, profile, seg=64, a0=0.0, a1=TAU, color=None, local=None):
-        """绕 Z 旋转剖面 [(r, z)...]。剖面方向：外侧自下而上、顶面由外向内时法线朝外。"""
+    def lathe(self, mat, profile, seg=64, a0=0.0, a1=TAU, color=None, local=None, band=0, size=None):
+        """绕 Z 旋转剖面 [(r, z)...]。剖面方向：外侧自下而上、顶面由外向内时法线朝外。
+
+        立面的 UV 沿圆周和弧长展开（平面仍用平铺投影）。band=n 时整个剖面高度对应 n 条卷草饰带。
+        """
         full = abs(a1 - a0 - TAU) < 1e-6
         cols = seg if full else seg + 1
         verts, idx = [], []
@@ -191,15 +209,30 @@ class Builder:
                 for i in range(cols):
                     a = a0 + (a1 - a0) * i / seg
                     verts.append((r * math.cos(a), r * math.sin(a), z))
-        faces = []
+        rise = max(z for _, z in profile) - min(z for _, z in profile)
+        target = TARGET.get(mat, mat)
+        unroll = target in SIZE and (rise > .06 or band) and local is None or band
+        arc = [0.0]
+        for (r0, z0), (r1, z1) in zip(profile, profile[1:]):
+            arc.append(arc[-1] + math.hypot(r1 - r0, z1 - z0))
+        size = size or SIZE.get(target, 1)
+        wide = max(r for r, _ in profile) * abs(a1 - a0)
+        if band:
+            reps, vs = max(1, round(wide / (arc[-1] * 2))), [.5 + .5 * a / arc[-1] for a in arc]
+        else:
+            reps, vs = max(1, round(wide / size)), [a / size for a in arc]
+            if target == 'gold':
+                vs = [.25 + .2 * math.sin(v) for v in vs]          # 素金只占贴图下半张
+        faces, uvs = [], []
         for j in range(len(profile) - 1):
             for i in range(seg):
                 k = (i + 1) % cols
-                q = [idx[j][i], idx[j][k], idx[j + 1][k], idx[j + 1][i]]
-                q = list(dict.fromkeys(q))
+                q = [(idx[j][i], i, j), (idx[j][k], i + 1, j), (idx[j + 1][k], i + 1, j + 1), (idx[j + 1][i], i, j + 1)]
+                q = list({v: (v, a, b) for v, a, b in reversed(q)}.values())[::-1]
                 if len(q) > 2:
-                    faces.append(q)
-        self.add(mat, verts, faces, color, local)
+                    faces.append([v for v, _, _ in q])
+                    uvs.append([(a / seg * reps, vs[b]) for _, a, b in q])
+        self.add(mat, verts, faces, color, local, uvs if unroll else None)
 
     def cyl(self, mat, r0, r1, z0, z1, seg=16, x=0, y=0, color=None):
         self.lathe(mat, [(0, z0), (r0, z0), (r1, z1), (0, z1)], seg, color=color,
@@ -255,6 +288,12 @@ class Builder:
         faces.append(tuple((len(pts) - 1) * seg + k for k in range(seg)))
         self.add(mat, verts, faces, color)
 
+    def card(self, cell, a, b, c, d, color=None, normals=None, local=None, flip=False):
+        """贴叶片图集的四边形，角点依次为 左下 右下 右上 左上。"""
+        u0, v0, u1, v1 = textures.CELLS[cell]
+        q = [(u1, v0), (u0, v0), (u0, v1), (u1, v1)] if flip else [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+        self.add('leaf', [a, b, c, d], [(0, 1, 2, 3)], color, local, [q], normals)
+
     def dome(self, mat, r, z, height=None, seg=48, rings=14, bulge=0.0, inside=False):
         """半球（可压扁/鼓出）。inside=True 时法线朝内，用作室内天花。"""
         height = height or r
@@ -267,13 +306,14 @@ class Builder:
         """带拱形门窗洞的实体墙。
 
         fmap(u, k) -> (x, y)：u 为沿墙长度（米），k=0 外表面、k=1 内表面。
-        openings: [(中心 u, 半宽, 洞底 z, 起拱 z)]，拱高等于半宽。
+        openings: [(中心 u, 半宽, 洞底 z, 起拱 z[, 花瓣数])]，拱高等于半宽；给出花瓣数时为多瓣拱。
         """
         us = {u0, u1}
         n = max(1, round((u1 - u0) / step))
         us.update(u0 + (u1 - u0) * i / n for i in range(n + 1))
-        for c, hw, _, _ in openings:
-            us.update(c + hw * math.sin(PI / 2 * t / 6) for t in range(-6, 7))
+        for c, hw, _, _, *lobes in openings:
+            k = 24 if lobes else 9
+            us.update(c + hw * math.sin(PI / 2 * t / k) for t in range(-k, k + 1))
         us = sorted(us)
         us = [u for i, u in enumerate(us) if i == 0 or u - us[i - 1] > 1e-4]
 
@@ -297,12 +337,19 @@ class Builder:
             if not hit:
                 slab(ua, ub, z0, z0, z1)
                 continue
-            c, hw, sill, spring = hit
-            arch = lambda u: spring + math.sqrt(max(0, hw * hw - (u - c) ** 2))
+            c, hw, sill, spring, *lobes = hit
+
+            def arch(u):
+                d = min(1, abs(u - c) / hw)
+                rise = math.sqrt(max(0, 1 - d * d))
+                if lobes:                        # 沿拱线起伏的花瓣，瓣尖朝下
+                    t = math.acos(d) / (PI / 2)
+                    rise -= .17 * (1 - abs(math.sin(t * PI * lobes[0] / 2))) * min(1, (1 - d) * 9)
+                return spring + hw * max(0, rise) * (1.12 if lobes else 1)
             slab(ua, ub, arch(ua), arch(ub), z1)
             if sill > z0:
                 slab(ua, ub, z0, z0, sill)
-        for c, hw, sill, spring in openings:
+        for c, hw, sill, spring, *_ in openings:
             jamb(c - hw, sill, spring, False)
             jamb(c + hw, sill, spring, True)
         jamb(u0, z0, z1, True)
@@ -313,7 +360,7 @@ class Builder:
         f = lambda u, k: ((r_in if k else r_out) * math.cos(u / r_out),
                           (r_in if k else r_out) * math.sin(u / r_out))
         self.wall(mat, f, a0 * r_out, a1 * r_out, z0, z1,
-                  [(a * r_out, w, s, t) for a, w, s, t in openings], step)
+                  [(a * r_out, *rest) for a, *rest in openings], step)
 
     # ---- 输出 ----
     def build(self, smooth_angle=38, into=None, ao=0.0, name=None):
@@ -331,28 +378,39 @@ class Builder:
             # 先在同材质内焊接顶点，再合并；不同颜色的部件之间不焊接，避免串色
             bm = bmesh.new()
             layer = bm.verts.layers.float_color.new('Col')
-            base = srgb(PALETTE[mat][0]) if mat != 'COL' and target in TINTED else (1, 1, 1)
+            nl = bm.verts.layers.float_vector.new('N')
+            ul = bm.loops.layers.uv.new('UVMap')
+            has = bm.faces.layers.int.new('has')
+            base = srgb(PALETTE[mat][0]) if mat != 'COL' else (1, 1, 1)
             vs = []
-            for v, c in zip(p['v'], p['c']):
+            for v, c, n in zip(p['v'], p['c'], p['n']):
                 bv = bm.verts.new(v)
                 bv[layer] = (c[0] * base[0], c[1] * base[1], c[2] * base[2], 1)
+                bv[nl] = n or (0, 0, 0)
                 vs.append(bv)
-            for f in p['f']:
+            for f, uv in zip(p['f'], p['uv']):
                 try:
-                    bm.faces.new([vs[i] for i in f])
+                    face = bm.faces.new([vs[i] for i in f])
                 except ValueError:
-                    pass
-            bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
+                    continue
+                if uv and (not into or mat == into):
+                    face[has] = 1
+                    for lp, q in zip(face.loops, uv):
+                        lp[ul].uv = q
+            if mat != 'leaf':                    # 叶片面片各自独立，焊接会毁掉自定义法线
+                bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
             bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=1e-5)
             bm.verts.index_update()
-            g = groups.setdefault(target, ([], [], []))
+            g = groups.setdefault(target, ([], [], [], [], []))
             off = len(g[0])
             g[0].extend(v.co.copy() for v in bm.verts)
             g[1].extend(tuple(off + v.index for v in f.verts) for f in bm.faces)
             g[2].extend(tuple(v[layer]) for v in bm.verts)
+            g[3].extend([tuple(lp[ul].uv) for lp in f.loops] if f[has] else None for f in bm.faces)
+            g[4].extend(tuple(v[nl]) for v in bm.verts)
             bm.free()
         objs = []
-        for target, (verts, faces, colors) in groups.items():
+        for target, (verts, faces, colors, uvs, normals) in groups.items():
             label = f'COL_{name}' if target == 'COL' else f'{name}_{target}'
             mesh = bpy.data.meshes.new(label)
             mesh.from_pydata(verts, [], faces)
@@ -360,10 +418,12 @@ class Builder:
             mesh.set_sharp_from_angle(angle=math.radians(smooth_angle))
             if target != 'COL':
                 mesh.materials.append(material(target))
-                tex = PALETTE[target][3].get('tex')
-                if tex:
-                    box_uv(mesh, 4.0 if tex == 'tile' else 6.0)
-                if target in TINTED or (ao and target == 'stone'):
+                if target in SIZE or target == 'leaf':
+                    unwrap(mesh, target, uvs)
+                if any(any(n) for n in normals):
+                    mesh.normals_split_custom_set_from_vertices(
+                        [n if any(n) else tuple(v.normal) for n, v in zip(normals, mesh.vertices)])
+                if target not in UNTINTED:
                     layer = mesh.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
                     layer.data.foreach_set('color', np.array(colors, dtype=np.float32).ravel())
                     mesh.color_attributes.active_color = layer
@@ -390,7 +450,7 @@ def occlude(objs, reach, rays=20, floor=.55):
     dirs = [Vector(d) for d in np.stack([np.sqrt(1 - z * z) * np.cos(a), np.sqrt(1 - z * z) * np.sin(a), z], 1)]
     for o in objs:
         layer = o.data.color_attributes.get('Col')
-        if layer is None or o.data.materials[0].name == 'glow':
+        if layer is None or o.data.materials[0].name in ('glow', 'leaf'):
             continue
         for v, c in zip(o.data.vertices, layer.data):
             q = v.normal.to_track_quat('Z', 'Y').to_matrix()
@@ -426,20 +486,30 @@ def lod(objs, name, ratio):
     return out
 
 
-def box_uv(mesh, size):
-    """按面法线做盒式投影，贴图密度以米计。"""
+def unwrap(mesh, target, uvs):
+    """写入已有的 UV；没有的面按法线做盒式投影，贴图密度以米计。"""
     uv = mesh.uv_layers.new(name='UVMap').data
-    for poly in mesh.polygons:
+    u0, v0, u1, v1 = textures.CELLS['white']
+    size = SIZE.get(target, 1)
+    for poly, given in zip(mesh.polygons, uvs):
+        if given:
+            for li, q in zip(poly.loop_indices, given):
+                uv[li].uv = q
+            continue
         n = poly.normal
+        flat = abs(n.z) > .6
+        t = Vector((-n.y, n.x, 0)).normalized() if not flat else None
+        a = math.atan2(poly.center.y, poly.center.x)
+        r = math.hypot(poly.center.x, poly.center.y)
         for li in poly.loop_indices:
             v = mesh.vertices[mesh.loops[li].vertex_index].co
-            if abs(n.z) > .6:
-                uv[li].uv = (v.x / size, v.y / size)
-            else:           # 侧面沿水平切向展开，适配圆柱
-                t = Vector((-n.y, n.x, 0)).normalized()
-                a = math.atan2(poly.center.y, poly.center.x)
-                r = math.hypot(poly.center.x, poly.center.y)
-                uv[li].uv = ((v - poly.center).dot(t) / size + round(a * r / size * 64) / 64, v.z / size)
+            if target == 'leaf':                 # 树干、果实等取图集里的纯白格
+                q = ((u0 + u1) / 2, (v0 + v1) / 2)
+            elif flat:
+                q = (v.x / size, v.y / size)
+            else:                                # 侧面沿水平切向展开，适配圆柱
+                q = ((v - poly.center).dot(t) / size + round(a * r / size * 64) / 64, v.z / size)
+            uv[li].uv = (q[0], .25 + .2 * math.sin(q[1])) if target == 'gold' else q
 
 
 def link_copy(objs, x, y, z=0, rot=0.0, scale=1.0, tilt=0.0):
@@ -473,7 +543,7 @@ def check_colors(path):
     names = [m['name'] for m in doc.get('materials', [])]
     for mesh in doc['meshes']:
         for p in mesh['primitives']:
-            if 'material' in p and names[p['material']] in TINTED:
+            if 'material' in p and names[p['material']] not in UNTINTED:
                 assert 'COLOR_0' in p['attributes'], f"{path}: {mesh['name']} 缺少顶点色"
 
 
@@ -485,9 +555,10 @@ def export(filename):
         filepath=path, export_format='GLB', export_yup=True, export_apply=False,
         export_animations=False, export_cameras=False, export_lights=False,
         export_vertex_color='ACTIVE', export_all_vertex_colors=False,
-        export_image_format='WEBP', export_image_quality=88,
+        export_image_format='WEBP', export_image_quality=90,
         export_meshopt_compression_enable=not RAW, export_meshopt_extension='EXT_meshopt_compression')
-    check_colors(path)
+    if filename != 'materials.glb':
+        check_colors(path)
     tris = 0
     for o in bpy.data.objects:
         if o.type == 'MESH' and not o.name.startswith('COL_'):
@@ -515,7 +586,9 @@ def belvedere(b, r, z, h, n, dome='dome', rise=.92, ribs=8, tip=1.0, seg=40, luc
     b.round_wall('wall', r, r * .86, z, z + h, ops, step=TAU * r / n / 2)
     b.lathe('glass', [(r * .8, z + .02), (r * .8, z + h)], seg)          # 鼓座内部的暗面
     b.lathe('wall', [(r, z + h * .9), (r * 1.09, z + h * .97), (r * 1.09, z + h * 1.04), (r, z + h * 1.06)], seg)
-    b.lathe('gold', [(r * 1.09, z + h * .975), (r * 1.12, z + h * .985), (r * 1.12, z + h * 1.03), (r * 1.09, z + h * 1.04)], seg)
+    b.lathe('gold', [(r * 1.09, z + h * .975), (r * 1.12, z + h * .985)], seg)
+    b.lathe('gold', [(r * 1.12, z + h * .985), (r * 1.12, z + h * 1.03)], seg, band=1)
+    b.lathe('gold', [(r * 1.12, z + h * 1.03), (r * 1.09, z + h * 1.04)], seg)
     base = z + h * 1.05
     b.dome(dome, r * 1.03, base, r * rise, seg, 10, .035)
     for i in range(ribs):

@@ -69,7 +69,7 @@ export class Bench {
   }
 
   private readonly drawPair = () => {
-    const { renderer, camera, scene } = this.engine;
+    const { renderer, camera } = this.engine;
     const pair = this.pair!;
     const w = renderer.domElement.width / 2, h = renderer.domElement.height;
     pair.cameras.forEach((eye, i) => {
@@ -88,7 +88,7 @@ export class Bench {
     pair.matrixWorldInverse.copy(camera.matrixWorldInverse);
     pair.position.copy(camera.position);
     pair.matrixAutoUpdate = pair.matrixWorldAutoUpdate = false;
-    renderer.render(scene, pair);
+    this.engine.draw(pair, 2);
   };
 
   /** 估算显存中的纹理体积（含 mipmap、阴影贴图与环境贴图）。 */

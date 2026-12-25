@@ -8,6 +8,7 @@ import random
 import bpy  # noqa: F401  独立 bpy 模块需先导入它，mathutils 才可用
 from mathutils import Matrix
 
+import foliage
 from common import (PI, TAU, Builder, anchor, belvedere, drop, export, link_copy, lod, material,
                     reset, spire, srgb)
 
@@ -29,27 +30,19 @@ def bowl(b, c):
         b.box('sand', 62.3 * math.cos(a), 62.3 * math.sin(a), -4, .08, .16, 3.5, a)
     at = lambda t, k=0.0: ((59.6 + k) * math.cos(t) ** 1.2, -4.4 - (45 + k * .6) * math.sin(t))
     T = PI / 2 * .86
-    b.lathe('stone', [at(T * i / 18) for i in range(18, -1, -1)], 96)
+    b.lathe('stone', [at(T * i / 18) for i in range(18, -1, -1)], 128, size=15)
     # 两道金带：上下线脚 + 半圆浮雕
     for t0, t1, n, k in ((.012, .115, 40, .45), (.46, .53, 28, .4)):
-        b.lathe('gold', [at(t1), at(t1, k), at(t0, k), at(t0)], 128)
+        b.lathe('gold', [at(t1), at(t1, k)], 128)
+        b.lathe('gold', [at(t1, k), at((t0 + t1) / 2, k), at(t0, k)], 128, band=1)
+        b.lathe('gold', [at(t0, k), at(t0)], 128)
         for t in (t0, t1):
             r, z = at(t, k)
             b.lathe('gold', [(r - .1, z - .28), (r + .28, z - .2), (r + .28, z + .2), (r - .1, z + .28)], 96)
-        for i in range(n):
+        for i in range(n):                          # 饰带上等距的金钉
             a = TAU * i / n
-            half = PI / n * .82
-            pts = []
-            for q in range(9):
-                u = PI * q / 8
-                t = t1 - (t1 - t0) * .12 - (t1 - t0) * .72 * math.sin(u)
-                r, z = at(t, k + .06)
-                d = a - half * math.cos(u)
-                pts.append((r * math.cos(d), r * math.sin(d), z))
-            b.tube('sand', pts, .13, 4)
-            r, z = at((t0 + t1) / 2, k + .1)
-            d = a + PI / n
-            b.ball('gold', (r * math.cos(d), r * math.sin(d), z), .42, 8, 6)
+            r, z = at((t0 + t1) / 2, k + .02)
+            b.ball('gold', (r * math.cos(a), r * math.sin(a), z), .5, 10, 6)
     # 碗身石板接缝与半圆刻线
     for i in range(20):
         a = TAU * i / 20
@@ -92,10 +85,10 @@ def floors(b):
     b.box('white', 0, -49.8, 0, 9.8, .5, .02)
 
     def diamond(y, hx, hy, h):
-        for m, k, dz in (('trim', 1, 0), ('white', .7, .008)):
+        for m, k, dz in (('trim', 1, 0), ('white', .7, .03)):
             b.add(m, [(-hx * k, y, h + dz), (0, y - hy * k, h + dz), (hx * k, y, h + dz), (0, y + hy * k, h + dz)], [(0, 1, 2, 3)])
     for y in range(-41, 0, 8):
-        diamond(y, 2.3, 2.3, Z_MAIN + .02)
+        diamond(y, 2.3, 2.3, Z_MAIN + .03)
         for sx in (-1, 1):
             b.add('blush', [(sx * 3.3 - .7, y + 4, Z_MAIN + .02), (sx * 3.3, y + 3.3, Z_MAIN + .02),
                             (sx * 3.3 + .7, y + 4, Z_MAIN + .02), (sx * 3.3, y + 4.7, Z_MAIN + .02)], [(0, 1, 2, 3)])
@@ -103,7 +96,7 @@ def floors(b):
         t = TAU * (a + .5) / 24
         x, y = 55.4 * math.cos(t), 55.4 * math.sin(t)
         ux, uy = math.cos(t), math.sin(t)
-        for m, k, dz in (('trim', 1, .02), ('white', .68, .028)):
+        for m, k, dz in (('trim', 1, .03), ('white', .68, .06)):
             b.add(m, [(x + ux * 2 * k, y + uy * 2 * k, dz), (x - uy * 3 * k, y + ux * 3 * k, dz),
                       (x - ux * 2 * k, y - uy * 2 * k, dz), (x + uy * 3 * k, y - ux * 3 * k, dz)], [(0, 1, 2, 3)])
 
@@ -129,7 +122,7 @@ def balustrade(b, c):
     q = Builder('railpost')
     q.lathe('white', [(.42, 0), (.42, 1.3), (.5, 1.34), (.5, 1.46), (0, 1.46)], 12)
     q.ball('gold', (0, 0, 1.74), .32, 12, 8)
-    proto = q.build(into='matte')
+    proto = q.build(into='plaster')
     for i in range(24):
         a = TAU * i / 24
         link_copy(proto, r * math.cos(a), r * math.sin(a))
@@ -162,7 +155,9 @@ def rotunda(b, c, r, h, door_w, door_h, dome_mat, windows=6, thick=.6, ribs=12, 
     b.ring('sand', r - .05, r + .18, 0, .55, 48, FRONT + gap, FRONT + TAU - gap)
     b.lathe('white', [(r, h - .9), (r + .25, h - .7), (r + .25, h - .45), (r + .7, h - .1), (r + .7, h + .25),
                       (r * .96, h + .25)], 64)
-    b.lathe('gold', [(r + .7, h - .02), (r + .82, h), (r + .82, h + .16), (r + .7, h + .18)], 64)
+    b.lathe('gold', [(r + .7, h - .12), (r + .82, h - .1)], 64)
+    b.lathe('gold', [(r + .82, h - .1), (r + .82, h + .22)], 64, band=1)
+    b.lathe('gold', [(r + .82, h + .22), (r + .7, h + .24)], 64)
     b.dome(dome_mat, r * .98, h + .25, r * rise, 64, 14, .03)
     b.dome('white', r - thick * .7, h - .2, r * inner, 64, 10, inside=True)
     for i in range(ribs):
@@ -237,7 +232,7 @@ def palace(b, c):
 
     # 门廊：大拱门 + 双柱 + 青绿筒拱顶 + 金色浮雕山花
     flat = lambda u, k: (u, -15.4 + .7 * k)
-    b.wall('wall', flat, -4.7, 4.7, 0, 7, [(0, 2.7, 0, 3.7)], .8)
+    b.wall('relief', flat, -4.7, 4.7, 0, 7, [(0, 2.7, 0, 3.7)], .8)
     for sx in (-1, 1):
         b.box('wall', sx * 4.4, -12.9, 0, .6, 4.4, 7)
         c.box('COL', sx * 4.4, -13.3, 0, .8, 5, 7)
@@ -499,20 +494,32 @@ def kiosks(c):
     n = 8
     for i in range(n):
         a = TAU * (i + .5) / n
-        column(b, 4.7 * math.cos(a), 4.7 * math.sin(a), .4, 4.2, .34)
-    ops = [(-1.5 * PI + TAU * (i + 1) / n - TAU / n * .5, PI * 4.95 / n * .8, 3.3, 3.5) for i in range(n)]
-    b.round_wall('wall', 4.95, 4.4, 3.3, 6.2, ops, step=1.4)
+        column(b, 4.7 * math.cos(a), 4.7 * math.sin(a), .4, 2.75, .24)
+    ops = [(-1.5 * PI + TAU * (i + 1) / n - TAU / n * .5, PI * 4.95 / n * .84, 3.0, 3.05, 7) for i in range(n)]
+    b.round_wall('wall', 4.95, 4.4, 3.0, 6.2, ops, step=1.4)
+    rail = PI * 4.7 / n * .82                        # 柱间矮栏杆，朝中轴与背面各留一个口
+    for i in range(n):
+        if i in (2, 6):
+            continue
+        a = TAU * (i + 1) / n
+        m = Matrix.Translation((4.55 * math.cos(a), 4.55 * math.sin(a), .4)) @ Matrix.Rotation(a + PI / 2, 4, 'Z')
+        b.add('white', [(sx * rail, sy * .16, sz) for sz in (.86, 1.0) for sy in (-1, 1) for sx in (-1, 1)],
+              [(0, 1, 5, 4), (3, 2, 6, 7), (4, 5, 7, 6), (1, 0, 2, 3)], local=m)
+        for q in range(5):
+            b.lathe('white', [(.07, 0), (.12, .2), (.05, .5), (.09, .86)], 6, local=m @ Matrix.Translation(((q - 2) * rail * .38, 0, 0)))
     b.lathe('white', [(4.95, 5.9), (5.5, 6.1), (5.5, 6.4), (4.4, 6.4), (4.4, 6.2)], 48)
+    b.lathe('gold', [(5.02, 5.02), (5.05, 5.04)], 48)
+    b.lathe('gold', [(5.05, 5.04), (5.05, 5.78)], 48, band=1)
+    b.lathe('gold', [(5.05, 5.78), (4.95, 5.8)], 48)
     b.lathe('gold', [(5.5, 6.14), (5.62, 6.16), (5.62, 6.34), (5.5, 6.36)], 48)
     b.lathe('glass', [(4.4, 6.15), (0, 6.15)][::-1], 32)
-    b.lathe('dome', [(5.5, 6.4), (4.9, 7.3), (3.9, 8), (2.9, 8.4)], 48)
+    b.lathe('dome', [(5.6, 6.42), (5.1, 7.1), (4.4, 7.7), (3.6, 8.15), (2.8, 8.4)], 48)
     belvedere(b, 2.8, 8.3, 3.2, 8, ribs=8, tip=.8, seg=32, lucarnes=4)
-    proto = b.build(into='matte', ao=1.2)
-    for deg in (218.5, -38.5):
-        a = math.radians(deg)
-        x, y = 40.6 * math.cos(a), 40.6 * math.sin(a)
-        link_copy(proto, x, y, Z_MAIN, a)
-        c.at(x, y, Z_MAIN, a)
+    proto = b.build(ao=1.2)
+    for x, y in ((-12.5, -37.5), (12.5, -37.5)):     # 中轴两侧，从庭院望去正好成为画框（概念图 04）
+        a = 0
+        link_copy(proto, x, y, Z_MAIN, a, 1.2)
+        c.at(x, y, Z_MAIN, a, 1.2)
         c.lathe('COL', [(6.4, 0), (5.8, .4), (0, .4)], 16)
         for i in range(n):
             t = TAU * (i + .5) / n
@@ -540,137 +547,54 @@ def gardens(b, c, shrub):
     for i in range(40):
         a = TAU * i / 40
         g.lathe('white', [(.08, .5), (.13, .72), (.06, .95), (.09, 1.18)], 5, local=Matrix.Translation((6.17 * math.cos(a), 6.17 * math.sin(a), 0)))
-    proto = g.build(into='matte', ao=.8)
-    for x, y in ((-22, -30), (22, -30), (-25, -8)):
+    proto = g.build(into='plaster', ao=.8)
+    for x, y in ((-25, -26.5), (25, -27.5), (-25, -8)):
         link_copy(proto, x, y, Z_MAIN)
         c.cyl('COL', 6.45, 6.45, Z_MAIN - .1, Z_MAIN + 1.32, 20, x, y)
-        for i in range(12):
-            a = TAU * i / 12
-            link_copy(shrub, x + 4.8 * math.cos(a), y + 4.8 * math.sin(a), Z_MAIN + .36, a * 3, .62)
+        for i in range(14):
+            a = TAU * i / 14
+            link_copy(shrub, x + 4.9 * math.cos(a), y + 4.9 * math.sin(a), Z_MAIN + .3, a * 3, .7 + .1 * (i % 3))
     drop(proto)
 
 
-def palm(name='palm', near=True):
-    b = Builder(name)
-    fronds, seg, step = (15, 12, 1) if near else (9, 5, 3)
-    pts = [(.55 * (k / 9) ** 2, 0, 7 * k / 9) for k in range(10)]
-    bark = lambda v: (.40 + .08 * math.sin(v.z * 9), .27 + .06 * math.sin(v.z * 9), .15)
-    radii = [.34 - .016 * k + (.05 if k % 2 else 0) for k in range(10)]
-    b.tube('paint', pts[::step], radii[::step], 8 if near else 4, bark)
-    tip = pts[-1]
-    rnd = random.Random(3)
-    for i in range(fronds):
-        a = TAU * i / fronds + rnd.uniform(-.12, .12)
-        ln, up = rnd.uniform(3, 3.7), (.5, 2.3, 1.4)[i % 3] + rnd.uniform(-.2, .2)
-        spine = []
-        for k in range(seg):
-            t = k / (seg - 1)
-            spine.append((tip[0] + math.cos(a) * ln * t, tip[1] + math.sin(a) * ln * t,
-                          tip[2] + up * math.sin(t * 2.2) - (2.7 - .35 * up) * t ** 2.2))
-        sx, sy = -math.sin(a), math.cos(a)
-        g = rnd.uniform(.85, 1.2)
-        # 叶尖浅、叶根深，羽片一片片张开，形成棕榈的锯齿轮廓
-        col = lambda v, g=g: tuple(q * g * (.62 + .2 * math.hypot(v.x - tip[0], v.y)) for q in (.11, .32, .07))
-        v, f = [], []
-        for k in range(seg - 1):
-            t = (k + .5) / (seg - 1)
-            w = (.92 if near else .8) * math.sin(PI * (.2 + .7 * t))
-            p, q = spine[k], spine[k + 1]
-            lead = .8 if near else .3
-            for s in (-1, 1):
-                o = len(v)
-                e = (q[0] + s * sx * w + math.cos(a) * lead * w, q[1] + s * sy * w + math.sin(a) * lead * w, q[2] - w * .62)
-                v += [p, q, e]
-                f.append((o, o + 1, o + 2))
-        b.add('leaf', v, f, col)
-    for i in range(4 if near else 0):
-        a = TAU * i / 4
-        b.ball('paint', (tip[0] + .3 * math.cos(a), .3 * math.sin(a), tip[2] - .25), .2, 8, 6, color='#8a5a2a')
-    return b.build(60, into='leaf')
-
-
-def blob(b, mat, c, r, seed, color, seg=14, rings=9, amp=.16):
-    """表面起伏的球状树冠。"""
-    rnd = random.Random(seed)
-    ph = [rnd.uniform(0, TAU) for _ in range(3)]
-    verts, faces = [], []
-    for j in range(rings + 1):
-        t = -PI / 2 + PI * j / rings
-        for i in range(seg):
-            a = TAU * i / seg
-            d = (math.cos(t) * math.cos(a), math.cos(t) * math.sin(a), math.sin(t))
-            k = 1 + amp * math.sin(d[0] * 5 + ph[0]) * math.sin(d[1] * 5 + ph[1]) + amp * .6 * math.sin(d[2] * 7 + ph[2])
-            verts.append(tuple(c[n] + r[n] * d[n] * k for n in range(3)))
-    for j in range(rings):
-        for i in range(seg):
-            n = (i + 1) % seg
-            faces.append((j * seg + i, j * seg + n, (j + 1) * seg + n, (j + 1) * seg + i))
-    lo, hi = c[2] - r[2], c[2] + r[2]
-    b.add(mat, verts, faces, lambda v: tuple(x * (.5 + .7 * (v.z - lo) / (hi - lo)) for x in color))
-
-
 def greenery(b, c):
-    tree = palm()
-    palm('LOD1_palm', False)
-    s = Builder('shrub')
-    green = (.13, .36, .08)
-    for k, (x, y, r) in enumerate(((0, 0, .75), (.6, .25, .5), (-.5, .35, .55), (.1, -.5, .5))):
-        blob(s, 'leaf', (x, y, r * .7), (r, r, r * .85), k, green, 10, 7)
-    for k in range(9):
-        a = k * 2.4
-        s.ball('paint', (.62 * math.cos(a), .62 * math.sin(a), .75 + .2 * math.sin(k)), .09, 6, 4,
-               color=('#f3697e', '#fff3c0', '#f6a52c')[k % 3])
-    shrub = s.build(60, into='leaf')
-    lod(shrub, 'shrub_leaf', .16)
-    t = Builder('topiary')
-    t.tube('paint', [(0, 0, 0), (.05, 0, 1), (0, 0, 2.2)], [.2, .14, .12], 8, '#6d4a2c')
-    blob(t, 'leaf', (0, 0, 3.1), (1.35, 1.35, 1.25), 5, (.16, .42, .1), 18, 12, .08)
-    round_tree = t.build(60, into='leaf')
-    lod(round_tree, 'topiary_leaf', .22)
-    k = Builder('cypress')
-    k.tube('paint', [(0, 0, 0), (0, 0, .8)], [.16, .12], 6, '#6d4a2c')
-    blob(k, 'leaf', (0, 0, 2.6), (.85, .85, 2.3), 8, (.12, .36, .12), 12, 12, .07)
-    cypress = k.build(60, into='leaf')
-    lod(cypress, 'cypress_leaf', .2)
+    tree = foliage.palm()
+    foliage.palm('LOD1_palm', False)
+    shrub = foliage.shrub()
+    foliage.shrub('LOD1_shrub', 8, .8)
+    round_tree = foliage.topiary()
+    foliage.topiary('LOD1_topiary', False)
+    cypress = foliage.cypress()
+    foliage.cypress('LOD1_cypress', False)
     p = Builder('pot')                               # 赤陶大花盆（概念图 04）
     p.lathe('terracotta', [(.55, 0), (.62, .05), (.9, .45), (1, .85), (.92, 1.2), (.74, 1.42), (.86, 1.5), (.86, 1.62), (.7, 1.62), (.68, 1.5)], 24)
     p.lathe('blush', [(.985, .93), (1.02, .95), (1.0, 1.05), (.955, 1.08)], 24)
     p.lathe('soil', [(.7, 1.5), (0, 1.53)], 16)
-    pot = p.build(into='matte', ao=.6)
-    f = Builder('fern')                              # 盆里的大叶植物
-    for i in range(11):
-        a, lean = i * 2.4, .25 + .75 * (i / 10)       # 内圈直立、外圈外展
-        ln = 2.3 - .7 * lean
-        v = []
-        for q in range(6):
-            t = q / 5
-            w = .02 + .24 * max(0, math.sin(PI * max(0, t - .3) / .72)) ** .8
-            r, z = ln * lean * t ** 1.3, ln * (t - .42 * lean * t * t)
-            for e in (-1, 0, 1):
-                v.append((r * math.cos(a) - e * w * math.sin(a), r * math.sin(a) + e * w * math.cos(a), z + (.07 if e else 0)))
-        fs = [(q * 3 + e, q * 3 + e + 1, q * 3 + e + 4, q * 3 + e + 3) for q in range(5) for e in (0, 1)]
-        f.add('leaf', v, fs, lambda v: tuple(q * (.5 + .35 * v.z) for q in (.12, .38, .09)))
-    fern = f.build(60)
+    pot = p.build(into='plaster', ao=.6)
+    fern = foliage.broadleaf()                       # 盆里的大叶植物
+    grass = foliage.tuft('tuft', width=.55, height=.42)
     d = Builder('planter')                           # 外缘白石花槽
     d.box('white', 0, 0, 0, 1.9, 7, .75)
     d.box('white', 0, 0, .75, 2.15, 7.25, .14)
     d.box('sand', 0, 0, .3, 1.96, 7.06, .1)
     d.box('soil', 0, 0, .8, 1.6, 6.7, .12)
-    planter = d.build(into='matte', ao=.5)
+    planter = d.build(into='plaster', ao=.5)
     rnd = random.Random(5)
 
     # 中轴两侧：白石花坛、草地、棕榈与灌木
     for x in (-10.5, 10.5):
-        for y in (-32, -14.5):
+        for y in (-25.6, -12):
             b.box('white', x, y, Z_MAIN, 4.4, 9.6, .34)
             b.box('grass', x, y, Z_MAIN + .3, 3.8, 9, .08)
             c.box('COL', x, y, Z_MAIN - .2, 4.4, 9.6, .54)
             link_copy(tree, x, y, Z_MAIN + .36, rnd.uniform(0, TAU), rnd.uniform(1.15, 1.25))
             c.cyl('COL', .4, .35, Z_MAIN, Z_MAIN + 8, 6, x, y)
-            for q in range(5):
-                link_copy(shrub, x + (-1, 1)[q % 2] * .8, y - 3.6 + q * 1.8, Z_MAIN + .36, rnd.uniform(0, TAU), rnd.uniform(.8, 1.1))
-        for y in (-41.5, -23.2, -6.6):
-            sx = 7.6 if x > 0 else -7.6
+            for q in range(7):
+                link_copy(shrub, x + (-1, 1)[q % 2] * .95, y - 3.9 + q * 1.3, Z_MAIN + .32, rnd.uniform(0, TAU), rnd.uniform(.75, 1.05))
+            for q in range(34):
+                link_copy(grass, x + rnd.uniform(-1.8, 1.8), y + rnd.uniform(-4.4, 4.4), Z_MAIN + .36, rnd.uniform(0, TAU), rnd.uniform(.7, 1.1))
+        for y in (-31.2, -18.8, -5.4):
+            sx = 7.4 if x > 0 else -7.6
             link_copy(pot, sx, y, Z_MAIN)
             link_copy(fern, sx, y, Z_MAIN + 1.45, rnd.uniform(0, TAU), 1.15)
             c.cyl('COL', 1, 1, Z_MAIN, Z_MAIN + 1.6, 10, sx, y)
@@ -697,7 +621,7 @@ def greenery(b, c):
         c.cyl('COL', 1, 1, Z_MAIN, Z_MAIN + 1.6, 10, x, y)
         link_copy(round_tree if big else cypress, x, y, Z_MAIN + 1.4, rnd.uniform(0, TAU), 1 if big else .95)
     gardens(b, c, shrub)
-    for o in (tree, shrub, round_tree, pot, cypress, fern, planter):
+    for o in (tree, shrub, round_tree, pot, cypress, fern, planter, grass):
         drop(o)
 
 
@@ -707,8 +631,8 @@ def lamps(c):
     b.lathe('gold', [(.24, 2.86), (.32, 2.95), (.3, 3.05), (0, 3.05)], 12)
     b.ball('lamp', (0, 0, 3.36), .34, 14, 10)
     b.lathe('gold', [(.36, 3.55), (.2, 3.75), (.05, 3.85), (0, 4.15)], 12)
-    proto = b.build(into='matte')
-    pts = [(s * 6.2, y, Z_MAIN) for s in (-1, 1) for y in (-37, 4)]
+    proto = b.build(into='plaster')
+    pts = [(s * 5.6, y, Z_MAIN) for s in (-1, 1) for y in (-28, 4)]
     pts += [(50.4 * math.cos(a), 50.4 * math.sin(a), 0) for a in (FRONT + TAU * (i + .5) / 10 for i in range(10))]
     for x, y, z in pts:
         link_copy(proto, x, y, z)
@@ -718,7 +642,7 @@ def lamps(c):
 
 def far_look(body):
     """把全部材质并成一个哑光低模；贴图材质取其平均色。"""
-    tint = {'tile': srgb('#f1e8d8'), 'stone': srgb('#ece6da'), 'gold': srgb('#d8a63c')}
+    tint = {'tile': srgb('#f1e8d8'), 'gold': srgb('#d8a63c')}
     verts, faces, colors = [], [], []
     for o in body:
         mat = o.data.materials[0].name

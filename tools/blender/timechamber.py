@@ -17,7 +17,7 @@ def hourglass(b, c, x, y):
     m = Matrix.Translation((x, y, 0))
     for z0 in (0, 8.6):
         b.lathe('blue', [(0, z0), (2.3, z0), (2.45, z0 + .2), (2.45, z0 + .55), (2.2, z0 + .8), (0, z0 + .8)], 32, local=m)
-        b.lathe('gold', [(2.45, z0 + .25), (2.55, z0 + .3), (2.55, z0 + .45), (2.45, z0 + .5)], 32, local=m)
+        b.lathe('gold', [(2.47, z0 + .16), (2.52, z0 + .18), (2.52, z0 + .58), (2.47, z0 + .6)], 32, local=m, band=1)
     prof = [(1.75, .8), (1.85, 1.6), (1.7, 2.8), (1.15, 3.8), (.42, 4.5), (.22, 4.7), (.42, 4.9), (1.15, 5.6),
             (1.7, 6.6), (1.85, 7.8), (1.75, 8.6)]
     b.lathe('crystal', prof, 32, local=m)
@@ -30,7 +30,7 @@ def hourglass(b, c, x, y):
         b.cyl('blue', .19, .19, .8, 8.6, 10, px, py)
         for z in (1.0, 3.2, 6.2, 8.4):
             b.ball('gold', (px, py, z), (.3, .3, .22), 10, 8)
-    b.lathe('blue', [(2.2 * math.cos(t), 9.4 + 1.3 * math.sin(t)) for t in (PI / 2 * k / 8 for k in range(8))] + [(0, 10.7)], 32, local=m)
+    b.lathe('cobalt', [(2.2 * math.cos(t), 9.4 + 1.3 * math.sin(t)) for t in (PI / 2 * k / 8 for k in range(8))] + [(0, 10.7)], 32, local=m)
     b.lathe('gold', [(.5, 10.6), (.3, 11), (.42, 11.3), (.12, 11.7), (0, 12.4)], 16, local=m)
     c.cyl('COL', 2.6, 2.5, 0, 9.4, 12, x, y)
 
@@ -54,7 +54,8 @@ def quarters(b, c):
     b.round_wall('white', r, r - .6, 0, h, ops)
     c.round_wall('COL', r, r - .6, 0, h, ops, step=2)
     b.lathe('white', [(r, h - .5), (r + .6, h - .1), (r + .6, h + .25), (r * .9, h + .25)], 64)
-    b.lathe('gold', [(r + .6, h), (r + .72, h + .02), (r + .72, h + .16), (r + .6, h + .18)], 64)
+    b.lathe('gold', [(r + .6, h - .14), (r + .7, h - .12)], 64)
+    b.lathe('gold', [(r + .7, h - .12), (r + .7, h + .24)], 64, band=1)
     b.lathe('blue', [(r + .04, h - 1.15), (r + .12, h - 1.1), (r + .12, h - .6), (r + .04, h - .55)], 64)
     b.dome('white', r, h + .2, r * .48, 64, 12, .03)
     b.dome('white', r - .4, h - .2, r * .4, 64, 10, inside=True)
@@ -70,7 +71,7 @@ def quarters(b, c):
     for s in (-1, 1):
         m = Matrix.Translation((s * 9.6, .8, 0))
         b.lathe('white', [(2.2, -.36), (2.2, 3.6), (2.5, 3.75), (2.5, 4), (2.15, 4)], 32, local=m)
-        b.lathe('blue', [(2.15 * math.cos(t), 4 + 2.1 * math.sin(t)) for t in (PI / 2 * k / 10 for k in range(10))]
+        b.lathe('cobalt', [(2.15 * math.cos(t), 4 + 2.1 * math.sin(t)) for t in (PI / 2 * k / 10 for k in range(10))]
                 + [(0, 6.1)], 32, local=m)
         b.lathe('gold', [(.25, 6.05), (.15, 6.4), (0, 7.2)], 12, local=m)
         c.cyl('COL', 2.3, 2.2, -.36, 5, 12, s * 9.6, .8)
@@ -109,6 +110,46 @@ def quarters(b, c):
     anchor('void_exit', 0, 7.5, .36)
 
 
+def gateway(b, c):
+    """虚空边缘的大理石拱门：金色卷草拱券、镶板壁柱（概念图 05 的前景）。"""
+    dx, dy = 17 / 32.8, 28 / 32.8                    # 朝向起居殿
+    x, y = -19 + dx * 4.5 + dy * .6, -30 + dy * 4.5 - dx * .6
+    rot = math.atan2(-dx, dy)
+    b.at(x, y, 0, rot)
+    c.at(x, y, 0, rot)
+    w, spring = 3.8, 3.7
+    b.wall('white', lambda u, k: (u, -.55 + 1.1 * k), -5.4, 5.4, 0, 8.6, [(0, w, 0, spring)], .8)
+    n = 28
+    for y0, flip in ((-.6, 0), (.6, 1)):             # 正反两面各一条卷草拱券
+        v, f, uv = [], [], []
+        for i in range(n + 1):
+            a = PI * i / n
+            for r in (w + .06, w + .78):
+                v.append((-r * math.cos(a), y0, spring + r * math.sin(a)))
+        for i in range(n):
+            q = (2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2)
+            t = [(i / n * 10, .5), (i / n * 10, 1), ((i + 1) / n * 10, 1), ((i + 1) / n * 10, .5)]
+            f.append(q if flip else q[::-1])
+            uv.append(t if flip else t[::-1])
+        b.add('gold', v, f, uvs=uv)
+        for r in (w + .02, w + .84):
+            b.tube('gold', [(-r * math.cos(PI * i / n), y0, spring + r * math.sin(PI * i / n)) for i in range(n + 1)], .07, 6)
+    for s in (-1, 1):
+        px = s * (w + .8)
+        b.box('white', px, 0, 0, 2.1, 1.6, .9)
+        b.box('white', px, 0, .9, 1.9, 1.4, .16)
+        b.box('white', px, 0, spring - .3, 1.95, 1.45, .2)
+        b.box('gold', px, 0, spring - .1, 2.0, 1.5, .1)
+        b.box('white', px, 0, spring, 2.1, 1.6, .22)
+        for y0 in (-.72, .72):                       # 柱身镶板的金线框
+            q = [(px - .55, y0 * .8, 1.3), (px + .55, y0 * .8, 1.3), (px + .55, y0 * .8, spring - .6), (px - .55, y0 * .8, spring - .6), (px - .55, y0 * .8, 1.3)]
+            b.tube('gold', q, .045, 4)
+        c.box('COL', px, 0, 0, 2.1, 1.6, 8)
+    b.box('white', 0, 0, 8.6, 11.2, 1.6, .5)
+    b.at()
+    c.at()
+
+
 def build():
     reset()
     b, c = Builder('timechamber'), Builder('timechamber')
@@ -116,6 +157,7 @@ def build():
     quarters(b, c)
     hourglass(b, c, -11.2, -4.5)
     hourglass(b, c, 11.2, -4.5)
+    gateway(b, c)
     b.build(ao=1.4)
     c.build()
     export('timechamber.glb')

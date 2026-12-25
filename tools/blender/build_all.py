@@ -13,7 +13,7 @@ import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-MODULES = ['lookout', 'tower', 'characters', 'clouds', 'sanctuary', 'timechamber']
+MODULES = ['materials', 'sky_clouds', 'lookout', 'tower', 'characters', 'nimbus', 'sanctuary', 'timechamber']
 
 if __name__ == '__main__':
     if '--' in sys.argv:

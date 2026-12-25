@@ -1,4 +1,4 @@
-"""筋斗云与积云：多球体素融合 → 平滑 → 减面，顶点色烘焙明暗渐变。"""
+"""筋斗云：多球体素融合 → 平滑 → 减面，顶点色烘焙明暗渐变。"""
 import math
 import random
 
@@ -49,46 +49,32 @@ def puff(name, balls, voxel, tris, low, high, smooth=6):
     return o
 
 
-def nimbus():
+def build():
     """筋斗云：扁平中段可站立，边缘团絮，尾部渐细上翘。朝 -Y 前进。"""
     reset()
     rnd = random.Random(2)
-    balls = [(0, 0, -.18, .95, .42), (0, .55, -.18, .8, .45), (0, -.5, -.18, .75, .45)]
-    for i in range(16):
-        a = TAU * i / 16
-        r = rnd.uniform(.34, .5)
-        balls.append((.98 * math.cos(a), 1.28 * math.sin(a), rnd.uniform(-.2, -.04), r, .82))
-    for i in range(10):
-        a = TAU * i / 10 + .3
-        balls.append((.6 * math.cos(a), .85 * math.sin(a), -.42, rnd.uniform(.3, .42), .7))
-    for k in range(8):          # 尾迹
-        t = k / 7
-        balls.append((.26 * math.sin(k * 1.4), 1.6 + 1.7 * t, -.18 + .42 * t * t, .44 * (1 - t) ** .8 + .07, .85))
-    for s in (-1, 1):
-        for k in range(4):
-            t = k / 3
-            balls.append((s * (.62 + .1 * t), 1.2 + .95 * t, -.2 + .18 * t, .27 * (1 - t) + .07, .8))
-    puff('nimbus', balls, .06, 3600, '#e9b13c', '#fff3a6', 4)
+    balls = [(0, 0, -.2, .95, .42), (0, .55, -.2, .8, .45), (0, -.5, -.2, .75, .45)]
+
+    def lump(x, y, z, r, n):
+        """一个团子外面再长一圈小团子，形成概念图里花椰菜状的边缘。"""
+        balls.append((x, y, z, r, .88))
+        for _ in range(n):
+            a, t = rnd.uniform(0, TAU), rnd.uniform(-.5, 1.0)
+            c = math.sqrt(1 - t * t)
+            q = r * rnd.uniform(.38, .58)
+            balls.append((x + r * .8 * c * math.cos(a), y + r * .8 * c * math.sin(a), z + r * .62 * t, q, .92))
+    for i in range(13):
+        a = TAU * i / 13
+        lump(1.02 * math.cos(a), 1.3 * math.sin(a), rnd.uniform(-.24, -.1), rnd.uniform(.36, .52), 7)
+    for i in range(8):
+        a = TAU * i / 8 + .3
+        lump(.62 * math.cos(a), .9 * math.sin(a), -.44, rnd.uniform(.3, .42), 4)
+    for k in range(11):         # 尾迹：越来越细、向上卷起
+        t = k / 10
+        lump(.3 * math.sin(k * .8), 1.6 + 2.3 * t, -.2 + .55 * t * t, .42 * (1 - t) ** .85 + .06, 4 if k < 8 else 1)
+    puff('nimbus', balls, .045, 11000, '#e8a030', '#ffeb94', 2)
     export('nimbus.glb')
 
-
-def cumulus():
-    reset()
-    for idx, (n, spread, tall) in enumerate(((34, 1.0, 1.25), (44, 1.7, .8), (30, .8, 2.1))):
-        rnd = random.Random(20 + idx)
-        balls = []
-        for _ in range(n):
-            a, d = rnd.uniform(0, TAU), rnd.random() ** .6
-            r = rnd.uniform(1.5, 3.9) * (1.15 - .5 * d)
-            balls.append((d * 8 * spread * math.cos(a), d * 5.5 * math.sin(a), (1 - d) * 5 * tall * rnd.random() + r * .25, r, .9))
-        balls.append((0, 0, 0, 5 * spread, .35))
-        puff(f'cumulus_{idx}', balls, .34, 2200, '#93a3c4', '#ffffff', 4)
-    export('clouds.glb')
-
-
-def build():
-    nimbus()
-    cumulus()
 
 
 if __name__ == '__main__':

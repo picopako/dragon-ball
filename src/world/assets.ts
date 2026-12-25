@@ -1,14 +1,15 @@
 import {
-  FrontSide, Group, Material, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D,
-  Quaternion, Vector3, type BufferGeometry, type Texture,
+  Color, DoubleSide, Group, Material, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D,
+  Quaternion, ShaderChunk, SRGBColorSpace, Vector3, type BufferGeometry, type Texture,
 } from 'three';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Octree } from 'three/addons/math/Octree.js';
+import type { Tier } from '../core/quality';
 import { InstanceField } from './instances';
 
 const FILES = [
-  'lookout', 'tower', 'sanctuary', 'timechamber', 'nimbus', 'clouds', 'korin', 'goku', 'upa', 'kami',
+  'materials', 'lookout', 'tower', 'sanctuary', 'timechamber', 'nimbus', 'korin', 'goku', 'upa', 'kami',
 ] as const;
 export type ModelName = (typeof FILES)[number];
 
@@ -28,14 +29,26 @@ export interface Stage {
   anchors: Record<string, Anchor>;
 }
 
+/** 叶片面片用自定义法线表示整团树冠的朝向，正反面不应翻转。 */
+const LEAF_NORMAL = ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0');
+
 /**
- * 全场景共用的材质表。GLB 里的同名材质都换成这里的一份：
- * 哑光面用 Lambert（做法来自 starflight/guanghan.js），只有金色保留带环境反射的 PBR。
+ * 全场景共用的材质表。模型文件只带材质名，贴图统一来自 materials.glb。
+ * 分档：High 为 PBR（反照率 + 法线 + 粗糙度 + 天光反射）；Medium 为 Lambert + 反照率 + 法线；
+ * Low 回到顶点色，只保留地砖与叶片这两张不可缺少的贴图。
  */
 export class Materials {
   private readonly table = new Map<string, Material>();
+  private readonly library = new Map<string, MeshStandardMaterial>();
 
-  constructor(private readonly anisotropy: number, private readonly environment: Texture) {}
+  constructor(source: Group, private readonly tier: Tier, private readonly environment: Texture) {
+    source.traverse((o) => {
+      if (!(o instanceof Mesh)) return;
+      const m = o.material as MeshStandardMaterial;
+      this.library.set(m.name, m);
+      for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) t.anisotropy = t === m.roughnessMap ? 1 : tier.anisotropy;
+    });
+  }
 
   /** 角色等非静态模型也换用共享材质。 */
   dress(model: Object3D) {
@@ -45,34 +58,52 @@ export class Materials {
 
   get(source: MeshStandardMaterial): Material {
     let m = this.table.get(source.name);
-    if (m) {
-      if (source.map && source.map !== (m as MeshLambertMaterial).map) source.map.dispose();
-      return m;
+    if (!m) {
+      m = this.make(source);
+      m.name = source.name;
+      this.table.set(source.name, m);
     }
-    m = this.make(source);
-    m.name = source.name;
-    this.table.set(source.name, m);
     return m;
-  }
-
-  get size() {
-    return this.table.size;
   }
 
   private make(s: MeshStandardMaterial): Material {
+    // 发光体颜色直接来自顶点色，不参与光照；乘到 1 以上才能触发泛光
+    if (s.name === 'glow') return new MeshBasicMaterial({ vertexColors: true, fog: true, color: new Color(2.2, 2.0, 1.7) });
+    if (s.name === 'crystal') return new MeshStandardMaterial({ color: '#d9efff', roughness: 0.04, envMap: this.environment, envMapIntensity: 1.2, transparent: true, opacity: 0.3, depthWrite: false });
+    const { surface } = this.tier;
+    const t = this.library.get(s.name);
+    if (s.name === 'leaf') return this.leaf(t!.map!);
     if (s.name === 'gold') {
-      s.side = FrontSide;
-      s.envMap = this.environment;
-      s.envMapIntensity = 0.55;
-      return s;
+      return new MeshStandardMaterial({
+        color: '#eebd62', vertexColors: true, roughness: 0.9, metalness: 1, envMap: this.environment, envMapIntensity: 1.15,
+        ...(surface ? { map: t!.map, normalMap: t!.normalMap, roughnessMap: t!.roughnessMap, metalnessMap: t!.metalnessMap } : { roughness: 0.4, metalness: 0.75 }),
+      });
     }
-    // 发光体颜色直接来自顶点色，不参与光照
-    if (s.name === 'glow') return new MeshBasicMaterial({ vertexColors: true, fog: true });
-    if (s.map) s.map.anisotropy = this.anisotropy;
-    const m = new MeshLambertMaterial({ map: s.map, color: s.color, side: s.side, vertexColors: s.name !== 'tile' && s.name !== 'crystal' });
-    if (s.name === 'crystal') Object.assign(m, { transparent: true, opacity: 0.24, depthWrite: false });
+    if (!t) return surface === 2 ? new MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }) : new MeshLambertMaterial({ vertexColors: true });
+    if (surface === 2) return new MeshStandardMaterial({ vertexColors: true, map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap });
+    if (surface === 1) return new MeshLambertMaterial({ vertexColors: true, map: t.map, normalMap: t.normalMap });
+    return new MeshLambertMaterial({ vertexColors: true, ...(s.name === 'tile' ? { map: t.map } : { color: average(t.map!) }) });
+  }
+
+  private leaf(map: Texture) {
+    const m = new MeshLambertMaterial({ map, vertexColors: true, side: DoubleSide, alphaTest: 0.42, envMapIntensity: 1.1 });
+    m.alphaToCoverage = this.tier.msaa;
+    m.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', LEAF_NORMAL);
+    };
     return m;
   }
+}
+
+/** 贴图的平均色：低档去掉贴图后用它保持整体色调。 */
+function average(map: Texture) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const c = canvas.getContext('2d')!;
+  c.imageSmoothingQuality = 'high';
+  c.drawImage(map.image as CanvasImageSource, 0, 0, 1, 1);
+  const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
+  return new Color().setRGB(r / 255, g / 255, b / 255, SRGBColorSpace);
 }
 
 export async function loadModels(onProgress: (ratio: number) => void) {

@@ -9,6 +9,7 @@ import { Hud } from './ui/hud';
 import { Actor } from './world/actor';
 import { loadModels, Materials } from './world/assets';
 import { Sky } from './world/sky';
+import { loadCloudMaps } from './world/textures';
 import { World } from './world/world';
 import { Immersive } from './xr/immersive';
 
@@ -19,10 +20,10 @@ async function boot() {
   try {
     const engine = new Engine(canvas, new Quality(MOBILE));
     const tier = engine.quality.now;
-    const sky = new Sky(engine.scene, engine.renderer, tier.shadow);
-    const materials = new Materials(tier.anisotropy, sky.environment);
-    const models = await loadModels((r) => hud.progress(r));
-    const world = new World(engine.scene, sky, models, materials, tier);
+    const [maps, models] = await Promise.all([loadCloudMaps(), loadModels((r) => hud.progress(r))]);
+    const sky = new Sky(engine.scene, engine.renderer, tier.shadow, maps.sea, tier.surface === 2);
+    const materials = new Materials(models.materials, tier, sky.environment);
+    const world = new World(engine.scene, sky, models, materials, tier, maps);
     materials.dress(models.goku);
     const nimbus = new Nimbus(models.nimbus, new Actor(models.goku, 1.6), world);
     engine.scene.add(nimbus.root);

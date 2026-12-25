@@ -1,18 +1,20 @@
 import {
-  BackSide, Color, DirectionalLight, FogExp2, HemisphereLight, Mesh, PMREMGenerator, Scene,
+  BackSide, CircleGeometry, Color, DirectionalLight, FogExp2, HemisphereLight, Mesh, MeshBasicMaterial, PMREMGenerator, Scene,
   ShaderMaterial, SphereGeometry, Vector3, type Texture, type WebGLRenderer,
 } from 'three';
-import { SUN_DIR } from '../core/config';
-import { lerp } from '../core/math';
-import { cloudTexture } from './cloudTexture';
+import { CLOUD_Y, SUN_DIR } from '../core/config';
+import { lerp, smoothstep } from '../core/math';
 
 const HORIZON = new Color('#cfe5f2');
-const WHITE = new Color('#fbfaf6');
+/** 纯白虚空：超过 1，色调映射后才是真正的白。 */
+const WHITE = new Color(2.6, 2.55, 2.42);
 const FOG_DENSITY = 0.00042;
-const SUN = 2.75;
-const AMBIENT = 1.75;
+const SUN = 4.1;
+const AMBIENT = 1.9;
+/** 有环境贴图时半球光只作少量补充。 */
+const IBL_AMBIENT = 0.35;
 /** 室内没有点光源，改为提高半球光。 */
-const INDOOR = 2.5;
+const INDOOR = 2.9;
 
 /** 天空渐变、太阳、环境光照与雾。whiteness=1 时整个天穹化为纯白（精神时间屋）。 */
 export class Sky {
@@ -23,11 +25,12 @@ export class Sky {
   readonly environment: Texture;
   private readonly dome: Mesh<SphereGeometry, ShaderMaterial>;
 
-  constructor(scene: Scene, private readonly renderer: WebGLRenderer, shadowSize: number) {
+  /** @param ibl 是否用天空环境贴图给所有材质补光（High 档） */
+  constructor(private readonly scene: Scene, private readonly renderer: WebGLRenderer, shadowSize: number, noise: Texture, private readonly ibl: boolean) {
     const material = new ShaderMaterial({
       side: BackSide,
       depthWrite: false,
-      uniforms: { uSun: { value: SUN_DIR }, uWhite: { value: 0 }, uHorizon: { value: HORIZON }, uPaper: { value: WHITE }, uNoise: { value: cloudTexture() } },
+      uniforms: { uSun: { value: SUN_DIR }, uWhite: { value: 0 }, uSoft: { value: 0 }, uHorizon: { value: HORIZON }, uPaper: { value: WHITE }, uNoise: { value: noise } },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
         void main() {
@@ -36,15 +39,15 @@ export class Sky {
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 uSun, uHorizon, uPaper;
-        uniform float uWhite;
+        uniform float uWhite, uSoft;
         uniform sampler2D uNoise;
         varying vec3 vDir;
         void main() {
           vec3 d = normalize(vDir);
           float h = max(d.y, 0.0);
           // 天顶深蓝 → 中段天蓝 → 地平线暖白
-          vec3 col = mix(uHorizon, vec3(0.075, 0.34, 0.80), smoothstep(-0.05, 0.13, h));
-          col = mix(col, vec3(0.008, 0.105, 0.50), smoothstep(0.08, 0.6, h));
+          vec3 col = mix(uHorizon, vec3(0.085, 0.36, 0.88), smoothstep(-0.03, 0.11, h));
+          col = mix(col, vec3(0.010, 0.120, 0.56), smoothstep(0.07, 0.42, h));
           // 高空卷云：沿一个方向拉长的薄丝
           vec2 p = d.xz / (h + 0.22);
           float wisp = texture2D(uNoise, vec2(p.x * 0.16 + p.y * 0.07, p.y * 0.62 - p.x * 0.24)).a * 0.6 + texture2D(uNoise, p * 0.11 + 0.4).a * 0.4;
@@ -53,6 +56,8 @@ export class Sky {
           col += vec3(1.0, 0.82, 0.55) * (0.10 * pow(s, 6.0) + 0.35 * pow(s, 90.0));
           col = mix(col, vec3(1.9, 1.75, 1.45), smoothstep(0.9992, 0.9996, s));
           col += vec3(0.10, 0.06, 0.0) * exp(-h * 18.0);
+          // 烘焙环境光时压低饱和度：阴影应是淡紫灰，不是湛蓝
+          col = mix(col, vec3(0.62, 0.62, 0.72) * (0.55 + 0.9 * dot(col, vec3(0.3, 0.55, 0.15))), uSoft);
           gl_FragColor = vec4(mix(col, uPaper, uWhite), 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -64,11 +69,12 @@ export class Sky {
     scene.add(this.dome, this.hemi, this.sun, this.sun.target);
     scene.fog = this.fog;
 
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.setScalar(shadowSize);
+    this.sun.castShadow = shadowSize > 0;
+    this.sun.shadow.mapSize.setScalar(shadowSize || 1);
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.06;
     this.environment = this.bakeEnvironment();
+    if (ibl) scene.environment = this.environment;
   }
 
   /** 用天空本身生成环境贴图，让金色金属有东西可反射。 */
@@ -77,8 +83,14 @@ export class Sky {
     const dome = this.dome.clone();
     dome.scale.setScalar(0.01);
     temp.add(dome);
+    // 天空之下是被阳光照亮的云海，给建筑底部暖白的反光
+    const floor = new Mesh(new CircleGeometry(40, 32).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: new Color(1.05, 0.92, 0.74) }));
+    floor.position.y = -4;
+    temp.add(floor);
     const pmrem = new PMREMGenerator(this.renderer);
+    this.dome.material.uniforms.uSoft.value = 0.75;
     const { texture } = pmrem.fromScene(temp, 0.02);
+    this.dome.material.uniforms.uSoft.value = 0;
     pmrem.dispose();
     return texture;
   }
@@ -105,9 +117,11 @@ export class Sky {
     this.dome.position.copy(camera);
     this.dome.material.uniforms.uWhite.value = inVoid ? 1 : cloud;
     this.fog.color.copy(inVoid ? WHITE : HORIZON).lerp(WHITE, cloud);
-    this.fog.density = inVoid ? 0.0125 : lerp(FOG_DENSITY, 0.045, cloud * cloud);
+    this.fog.density = inVoid ? 0.0085 : lerp(FOG_DENSITY * (1 + 1.6 * smoothstep(190, 290, camera.y) * +(camera.y < CLOUD_Y)), 0.045, cloud * cloud);
     this.hemi.color.set(inVoid ? '#fbfcff' : '#dfe8ff');
-    this.hemi.intensity = inVoid ? 2.4 : lerp(AMBIENT, INDOOR, indoor);
-    this.sun.intensity = inVoid ? 1.1 : SUN;
+    const ambient = this.ibl ? IBL_AMBIENT : AMBIENT;
+    this.hemi.intensity = inVoid ? (this.ibl ? 0.9 : 2.8) : lerp(ambient, ambient + INDOOR - AMBIENT, indoor);
+    this.scene.environmentIntensity = inVoid ? 0.55 : 0.62;
+    this.sun.intensity = inVoid ? 3.4 : SUN;
   }
 }

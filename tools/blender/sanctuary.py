@@ -5,7 +5,8 @@ import random
 import bpy  # noqa: F401
 from mathutils import noise, Vector
 
-from common import PI, TAU, Builder, anchor, drop, export, link_copy, lod, reset
+import foliage
+from common import PI, TAU, Builder, anchor, drop, export, link_copy, reset
 
 
 def height(x, y):
@@ -36,68 +37,153 @@ def terrain(b, c):
     def color(p):
         n = noise.noise(Vector((p.x / 38, p.y / 38, 1))) * .5 + .5
         m = noise.noise(Vector((p.x / 9, p.y / 9, 5))) * .5 + .5
-        g = [.17 + .17 * n + .06 * m, .36 + .13 * n + .06 * m, .06 + .04 * n]
+        g = [.30 + .26 * n + .10 * m, .50 + .18 * n + .08 * m, .13 + .08 * n]
         d = math.hypot(p.x, p.y)
         path = max(0, 1 - abs(p.x + 3 * math.sin(p.y / 14)) / 5) * (p.y < -8) * max(0, 1 + p.y / 130)
-        near = max(0, 1 - max(0, d - 13) / 12)
+        near = max(0, 1 - max(0, d - 13) / 12, 1 - math.hypot(p.x - 7, p.y + 82) / 11)
         k = min(1, max(path, near) * 1.3)
-        return tuple(a * (1 - k) + s * k for a, s in zip(g, (.55, .40, .22)))
+        return tuple(a * (1 - k) + s * k for a, s in zip(g, (.95, .66, .42)))
 
     b.add('ground', v, f, color)
     keep = 1 + 13 * seg                      # 碰撞只需可飞行范围
     c.add('COL', v[:keep], [q for q in f if max(q) < keep])
 
 
+def clear(x, y):
+    """塔、营地与起飞航线附近不长树。"""
+    return math.hypot(x, y) < 40 or (abs(x - 4) < 34 and -128 < y < 0)
+
+
 def forest():
     rnd = random.Random(4)
-    p = Builder('pine')
-    p.tube('paint', [(0, 0, -1), (0, 0, 3.2)], [.42, .3], 7, '#5d4028')
-    for k in range(4):
-        z, r = 2.2 + k * 2.1, 2.9 - k * .62
-        g = .75 + .14 * k
-        p.lathe('leaf', [(0, z + .5), (r, z), (r * .45, z + 1.7), (0, z + 3.1)], 9,
-                color=lambda v, g=g: (.08 * g, .25 * g, .08 * g))
-    pine = p.build(30, into='leaf')
-    far = Builder('LOD1_pine')
-    for z, r, h in ((1.4, 2.7, 5), (5.2, 1.7, 5)):
-        far.lathe('leaf', [(r, z), (0, z + h)], 5, color=(lambda v: (.045, .18, .065)))
-    far.build(30)
-    o = Builder('oak')
-    o.tube('paint', [(0, 0, -1), (.1, 0, 2), (0, 0, 4)], [.5, .34, .25], 7, '#6b4a2e')
-    for x, y, z, r in ((0, 0, 6, 2.7), (1.6, .5, 5, 1.8), (-1.5, .8, 5.2, 1.9), (.2, -1.5, 5, 1.8)):
-        o.ball('leaf', (x, y, z), (r, r, r * .85), 10, 7,
-               color=lambda v: tuple(s * (.75 + .3 * v.z) for s in (.21, .42, .10)))
-    oak = o.build(60, into='leaf')
-    lod(oak, 'oak_leaf', .13)
+    pine, oak = foliage.conifer(), foliage.tree()
+    foliage.conifer('LOD1_pine', False)
+    foliage.tree('LOD1_oak', False)
     n = 0
-    while n < 620:
-        a, d = rnd.uniform(0, TAU), 60 + 620 * rnd.random() ** 1.3
+    while n < 560:
+        a, d = rnd.uniform(0, TAU), 44 + 620 * rnd.random() ** 1.3
         x, y = d * math.cos(a), d * math.sin(a)
-        if noise.noise(Vector((x / 90, y / 90, 7))) < -.12 or (abs(x) < 34 and y < 0 and d < 170):
+        if clear(x, y) or noise.noise(Vector((x / 90, y / 90, 7))) < -.12:
             continue
-        s = rnd.uniform(.8, 1.7)
-        link_copy(pine if rnd.random() < .3 else oak, x, y, height(x, y), rnd.uniform(0, TAU), s)
+        link_copy(pine if rnd.random() < .22 else oak, x, y, height(x, y), rnd.uniform(0, TAU), rnd.uniform(.8, 1.6))
         n += 1
+    for x, y, k in ((-24, -72, 1.05), (-33, -86, 1.3), (38, -70, 1.1)):     # 营地两侧的近景大树
+        link_copy(oak, x, y, height(x, y), x, k)
     drop(pine + oak)
+
+
+def meadow():
+    """起飞点附近的草簇与野花，远处交给地面贴图。"""
+    rnd = random.Random(12)
+    grass = foliage.tuft('tuft', width=.75, height=.55, tint=(.95, 1.02, .75))
+    flower = foliage.tuft('flower', 'flower', .8, .72, 2)
+    bush = foliage.shrub('bush', 24, .5)
+    n = 0
+    while n < 3400:
+        a, d = rnd.uniform(0, TAU), 62 * rnd.random() ** .72
+        x, y = 2 + d * math.cos(a), -84 + d * math.sin(a)
+        if math.hypot(x, y) < 17 or math.hypot(x - 7, y + 82) < 4.5 or noise.noise(Vector((x / 7, y / 7, 2))) < -.28:
+            continue
+        patch = noise.noise(Vector((x / 11, y / 11, 5)))
+        link_copy(flower if patch > .12 and rnd.random() < .6 else grass, x, y, height(x, y) - .03, rnd.uniform(0, TAU), rnd.uniform(.65, 1.3))
+        n += 1
+    for x, y, k in ((-15, -91, 1.1), (-17, -88, .8), (15.5, -94, 1.2), (18, -92.5, .9), (25, -85, 1.3), (-26, -80, 1.2)):
+        link_copy(bush, x, y, height(x, y) - .1, x, k)
+    drop(grass + flower + bush)
+
+
+def crag(b, c, x, y, w, d, h, seed, seg=40, rows=12):
+    """层状岩崖：侧壁沿噪声进退，顶上铺草。"""
+    base = height(x, y) - 2
+    prof = []
+    for j in range(rows + 1):
+        t = j / rows
+        ring = []
+        for i in range(seg):
+            a = TAU * i / seg
+            u = Vector((math.cos(a) * 1.6 + seed, math.sin(a) * 1.6, t * 1.3))
+            ledge = .10 * math.sin(t * 17 + 2 * noise.noise(u * 2))
+            k = 1 - .30 * t ** 1.5 + .34 * noise.noise(u) + .13 * noise.noise(u * 3.1) + ledge * (.4 + .6 * t)
+            top = h * (1 + .28 * noise.noise(Vector((math.cos(a) * 1.2, math.sin(a) * 1.2, seed + 5))))
+            ring.append((x + w * k * math.cos(a), y + d * k * math.sin(a), base + top * t))
+        prof.append(ring)
+    v = [p for ring in prof for p in ring]
+    f = [(j * seg + i, j * seg + (i + 1) % seg, (j + 1) * seg + (i + 1) % seg, (j + 1) * seg + i) for j in range(rows) for i in range(seg)]
+    b.add('rock', v, f, lambda p: tuple(q * (.72 + .34 * min(1, (p.z - base) / h)) for q in (.86, .66, .50)))
+    top = prof[-1]
+    mid = tuple(sum(p[k] for p in top) / seg for k in range(3))
+    lip = [(p[0] + (p[0] - mid[0]) * .05, p[1] + (p[1] - mid[1]) * .05, p[2] - h * .035) for p in top]
+    inner = [tuple(mid[k] + (p[k] - mid[k]) * .8 for k in (0, 1)) + (p[2] + h * .05,) for p in top]
+    b.add('ground', lip + inner + [(mid[0], mid[1], mid[2] + h * .09)],
+          [(i, (i + 1) % seg, seg + (i + 1) % seg, seg + i) for i in range(seg)] + [(seg + i, seg + (i + 1) % seg, 2 * seg) for i in range(seg)],
+          lambda p: (.42, .62, .16))
+    c.cyl('COL', w, w * .8, base, base + h, 10, x, y)
+
+
+def boulder(b, x, y, r, seed):
+    v, f, seg, rows = [], [], 14, 9
+    z = height(x, y)
+    for j in range(rows + 1):
+        t = -PI / 2 + PI * j / rows
+        for i in range(seg):
+            a = TAU * i / seg
+            d = Vector((math.cos(t) * math.cos(a), math.cos(t) * math.sin(a), math.sin(t)))
+            k = r * (1 + .32 * noise.noise(d * 1.4 + Vector((seed, 0, 0))) + .1 * noise.noise(d * 4))
+            v.append((x + d.x * k * 1.25, y + d.y * k, z + r * .3 + d.z * k * .72))
+    f = [(j * seg + i, j * seg + (i + 1) % seg, (j + 1) * seg + (i + 1) % seg, (j + 1) * seg + i) for j in range(rows) for i in range(seg)]
+    b.add('rock', v, f, lambda p: tuple(q * (.6 + .5 * min(1, max(0, (p.z - z) / r))) for q in (.82, .76, .68)))
+
+
+def rocks(b, c):
+    for k, (x, y, w, d, h) in enumerate(((62, -46, 17, 12, 20), (84, -30, 22, 16, 30), (-66, -40, 15, 11, 15), (-92, -18, 24, 18, 26),
+                                         (120, 40, 30, 24, 40), (-130, 60, 34, 26, 44), (60, 140, 30, 24, 36))):
+        crag(b, c, x, y, w, d, h, k * 3.7)
+    for k, (x, y, r) in enumerate(((-13, -84, 1.5), (-15, -82, .8), (-3, -75, 1.1), (18, -96, 1.7), (20.5, -95, .9), (27, -78, 1.8), (-22, -95, 1.2), (30, -90, 1))):
+        boulder(b, x, y, r, k * 2.3)
 
 
 def camp(b, c):
     """乌帕家的圆锥帐篷、图腾柱与篝火。"""
-    x, y = -19, -22
-    b.at(x, y, 0, .7)
-    c.at(x, y, 0, .7)
-    b.lathe('paint', [(3.6, 0), (.35, 6.4)], 12, color=lambda v: (.78, .62, .40) if v.z < 3 else (.70, .5, .3))
-    for z, col in ((1.0, '#c23b2c'), (1.5, '#2f62b8'), (4.4, '#c23b2c')):
-        r = 3.63 - 3.25 * z / 6.4
-        b.lathe('paint', [(r + .03, z), (r - .13, z + .3)], 12, color=col)
-    b.add('dark', [(-.9, -3.66, .02), (.9, -3.66, .02), (0, -2.35, 2.8)], [(0, 1, 2)])
-    for i in range(6):
-        a = TAU * i / 6
-        b.tube('wood', [(.3 * math.cos(a), .3 * math.sin(a), 6), (-.6 * math.cos(a), -.6 * math.sin(a), 7.6)], .06, 5)
+    x, y = 14, -80
+    b.at(x, y, 0, -.45)
+    c.at(x, y, 0, -.45)
+    hide = lambda v: tuple(q * (.86 + .1 * math.sin(math.atan2(v.y, v.x) * 7) + .05 * math.sin(v.z * 9)) for q in (.88, .72, .50))
+    cone = lambda z: 3.6 - 3.25 * z / 6.4
+    seams = 16                                       # 兽皮篷面：相邻两幅略微凹陷，露出缝线与撑杆
+    v, f = [], []
+    rows = [0, .5, 1.0, 1.5, 2.2, 3.0, 3.8, 4.4, 4.9, 5.7, 6.4]
+    for z in rows:
+        for i in range(seams * 2):
+            a = TAU * i / (seams * 2)
+            k = cone(z) * (1 if i % 2 == 0 else .955)
+            v.append((k * math.cos(a), k * math.sin(a), z))
+    m = seams * 2
+    for j in range(len(rows) - 1):
+        for i in range(m):
+            f.append((j * m + i, j * m + (i + 1) % m, (j + 1) * m + (i + 1) % m, (j + 1) * m + i))
+    b.add('white', v, f, hide)
+    for i in range(seams * 2):                       # 彩色锯齿饰带
+        a0, a1 = TAU * i / (seams * 2), TAU * (i + 1) / (seams * 2)
+        am = (a0 + a1) / 2
+        at = lambda a, z, o=.05: ((cone(z) + o) * math.cos(a), (cone(z) + o) * math.sin(a), z)
+        for z, h, c0, c1 in ((.55, .75, '#b8432e', '#e0a43a'), (3.0, .6, '#2f7d86', '#b8432e')):
+            b.add('white', [at(a0, z), at(a1, z), at(am, z + h)], [(0, 1, 2)], c0)
+            b.add('white', [at(a0, z + h), at(am, z + h), at(a0, z + h * .45)], [(1, 0, 2)], c1)
+            b.add('white', [at(a0, z - .2), at(a1, z - .2), at(a1, z - .06), at(a0, z - .06)], [(0, 1, 2, 3)], '#7a3b26')
+        b.add('white', [at(a0, 5.3), at(a1, 5.3), at(a1, 5.6), at(a0, 5.6)], [(0, 1, 2, 3)], '#b8432e')
+    b.add('dark', [(-1.1, -3.72, .02), (1.1, -3.72, .02), (.12, -2.02, 3.3), (-.12, -2.02, 3.3)], [(0, 1, 2, 3)])
+    for s in (-1, 1):                                # 掀开的门帘
+        q = [(s * 1.1, -3.78, .02), (s * 2.0, -3.5, .05), (s * .5, -2.05, 3.3), (s * .12, -2.06, 3.3)]
+        b.add('white', q, [(0, 1, 2, 3), (3, 2, 1, 0)], '#d8b888')
+    for k in range(5):
+        b.tube('wood', [(-.28, -1.98 + .32 * k * .5, 3.5 + k * .34), (.28, -1.98 + .32 * k * .5, 3.5 + k * .34)], .03, 4)
+    for i in range(9):
+        a = TAU * i / 9 + .2
+        b.tube('wood', [(.42 * math.cos(a), .42 * math.sin(a), 5.7), (-.75 * math.cos(a), -.75 * math.sin(a), 8.1 + .3 * math.sin(i * 3))], .06, 5)
     c.cyl('COL', 3.7, .4, 0, 6.4, 12)
-    b.at(14, -20)
-    c.at(14, -20)
-    for k, col in enumerate(('#c23b2c', '#d9a23a', '#2f7a6b', '#b5552f')):
+    b.at(7.6, -76.5)
+    c.at(7.6, -76.5)
+    for k, col in enumerate(('#a8552f', '#c08a3e', '#8a5a34', '#a8552f')):
         z = k * 1.5
         b.lathe('paint', [(.75, z), (.85, z + .2), (.8, z + 1.3), (.7, z + 1.5)], 10, color=col)
         for s in (-1, 1):
@@ -107,10 +193,10 @@ def camp(b, c):
         spike = [(0, -.75, z + .75), (0, -1.15, z + .62)]
         b.tube('paint', spike, [.14, .02], 6, '#e3a72f')
     for s in (-1, 1):
-        b.box('paint', s * 1.6, 0, 4.9, 2, .16, .7, color='#c23b2c')
+        b.box('paint', s * 1.6, 0, 4.9, 2, .16, .7, color='#9a5a34')
     b.lathe('paint', [(.75, 6), (0, 6.02)], 10, color='#b5552f')
     c.cyl('COL', .95, .95, 0, 6, 8)
-    b.at(-9, -27)
+    b.at(9.5, -88)
     for i in range(9):
         a = TAU * i / 9
         b.ball('stone', (.95 * math.cos(a), .95 * math.sin(a), .1), (.28, .24, .2), 8, 6)
@@ -119,8 +205,8 @@ def camp(b, c):
         b.tube('wood', [(.7 * math.cos(a), .7 * math.sin(a), .08), (-.5 * math.cos(a), -.5 * math.sin(a), .42)], .08, 6)
     b.at()
     c.at()
-    anchor('upa', -5.2, -29, 0)
-    anchor('takeoff', 0, -34, 0)
+    anchor('upa', 5.6, -87.5, 0)
+    anchor('takeoff', 0, -96, 0)
 
 
 def mountains(b):
@@ -146,6 +232,8 @@ def build():
     b, c = Builder('sanctuary'), Builder('sanctuary')
     terrain(b, c)
     forest()
+    meadow()
+    rocks(b, c)
     camp(b, c)
     mountains(b)
     b.build(70, ao=.9)

@@ -9,11 +9,11 @@ const concepts = fileURLToPath(new URL('../docs/concepts/', import.meta.url));
 await mkdir(shots, { recursive: true });
 /** eye / target 为世界坐标；cloud 为筋斗云（含小悟空）的位置与朝向。 */
 const VIEWS = {
-  '01': { file: '01-korin-tower-base-upa', eye: [7, 4.2, 74], target: [2, 20, 0], fov: 50, cloud: [2.5, 2.2, 64, 2.4], region: 'ground' },
-  '02': { file: '02-nimbus-ascent-korin', eye: [2, 311, 36], target: [-5, 303.5, 0], fov: 50, cloud: [9.5, 300, 19, 1.2], region: 'tower' },
-  '03': { file: '03-kamis-lookout-panorama', eye: [-24, 634, 132], target: [2, 597, 0], fov: 50, region: 'lookout' },
-  '04': { file: '04-kamis-lookout-courtyard', eye: [0, 604.2, 33], target: [0, 605.6, -20], fov: 62, region: 'lookout' },
-  '05': { file: '05-hyperbolic-time-chamber', eye: [8021, 2.6, 27], target: [8005, 4.2, 0], fov: 55, region: 'void' },
+  '01': { file: '01-korin-tower-base-upa', eye: [1.5, 3.0, 101], target: [2.6, 9.4, 70], fov: 50, cloud: [-2.4, 1.3, 93.5, 2.5], region: 'ground' },
+  '02': { file: '02-nimbus-ascent-korin', eye: [3, 311, 40], target: [-3, 302, 0], fov: 50, cloud: [6.6, 301.6, 25, 1.2], region: 'tower' },
+  '03': { file: '03-kamis-lookout-panorama', eye: [-26, 622, 136], target: [-6, 590, 0], fov: 48, region: 'lookout' },
+  '04': { file: '04-kamis-lookout-courtyard', eye: [0, 604.0, 48.5], target: [0, 606.6, -20], fov: 58, region: 'lookout' },
+  '05': { file: '05-hyperbolic-time-chamber', eye: [7981, 2.4, 30], target: [7999.5, 4.0, 0], fov: 55, region: 'void' },
 };
 const only = process.argv.slice(2);
 const { browser, url, close } = await open();
@@ -52,7 +52,7 @@ try {
       for (let i = 0; i < 2; i++) {
         world.update(1 / 60, 40, seen, camera.position);
         engine.renderer.info.reset();
-        engine.renderer.render(engine.scene, camera);
+        engine.draw();
       }
       const { calls, triangles } = engine.renderer.info.render;
       return { calls, triangles };

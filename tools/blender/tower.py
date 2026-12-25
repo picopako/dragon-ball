@@ -15,7 +15,8 @@ DECK = 300.0
 def shaft(b, c):
     """白石塔身：带壁柱的宽大塔基、浮雕环带与挑出的环形阳台（概念图 01）。"""
     b.lathe('white', [(15, -2), (15, .5), (13.8, .5), (13.8, 1), (12.6, 1), (12.6, 1.6), (9.5, 1.6)], 64)
-    b.lathe('stone', [(9.8, 1.6), (9.4, 7), (8.6, 7.4), (8.2, 13), (7.3, 13.6), (6.4, 20), (5.6, 24)], 48)
+    b.lathe('stone', [(9.8, 1.6), (9.4, 7), (8.6, 7.4)], 48)
+    b.lathe('relief', [(8.6, 7.4), (8.2, 13), (7.3, 13.6), (6.4, 20), (5.6, 24)], 48)
     for i in range(16):                              # 塔基一圈尖顶壁柱
         a = TAU * (i + .5) / 16
         for r, h, w in ((10.4, 9.5, 1.5), (8.7, 15.5, 1.2)):
@@ -26,7 +27,7 @@ def shaft(b, c):
     door = [(-1.4, -11.65, 1.7), (1.4, -11.65, 1.7)] + [(1.4 * math.cos(PI * i / 10), -11.65, 5.6 + 1.7 * math.sin(PI * i / 10)) for i in range(11)]
     b.add('dark', door, [tuple(range(len(door)))])
     b.tube('sand', [(-1.6, -11.7, 1.7)] + [(-1.6 * math.cos(PI * i / 10), -11.7, 5.6 + 1.9 * math.sin(PI * i / 10)) for i in range(11)] + [(1.6, -11.7, 1.7)], .18, 5)
-    b.lathe('stone', [(5.6, 24), (4.4, 150), (3.9, 284)], 48)
+    b.lathe('relief', [(5.6, 24), (5, 87), (4.4, 150), (4.15, 217), (3.9, 284)], 48)
     c.lathe('COL', [(15.4, -2), (15, .5), (12.6, 1.6), (11, 1.6), (9.6, 15), (5.8, 24), (4.5, 150), (4, 284)], 16)
     ring = Builder('towerband')
     ring.lathe('white', [(1, -1.2), (1.07, -1), (1.07, 1), (1, 1.2)], 40)
@@ -34,8 +35,8 @@ def shaft(b, c):
     for i in range(20):
         a = TAU * i / 20
         ring.ball('white', (1.095 * math.cos(a), 1.095 * math.sin(a), 0), (.03, .1, .42), 8, 6, (0, 0, a))
-    proto = ring.build(into='matte')
-    lod(proto, 'towerband_matte', .12)
+    proto = ring.build(into='plaster')
+    lod(proto, 'towerband_plaster', .12)
     relief = Builder('towerrelief')                  # 两层带间的菱形 / 方框浮雕
     for i in range(10):
         m = Matrix.Rotation(TAU * i / 10, 4, 'Z')
@@ -70,8 +71,9 @@ def deck(b, c):
     """球形观景台：下半碗 + 环形围栏 + 八柱 + 穹顶。"""
     b.at(0, 0, DECK)
     c.at(0, 0, DECK)
-    b.lathe('white', [(3.9, -17), (4.6, -16), (4.8, -14.6), (4.4, -14), (4.9, -11.5), (6.6, -9), (9, -6.2), (11, -3.2), (12, -1.2), (12.5, -.9),
-                      (12.5, .1), (11.9, .1), (11.9, 0)], 64)
+    b.lathe('white', [(3.9, -17), (4.6, -16), (4.8, -14.6), (4.4, -14), (4.9, -11.5)], 64)
+    b.lathe('relief', [(4.9, -11.5), (5.7, -10.2), (6.6, -9), (7.8, -7.6), (9, -6.2), (10, -4.7), (11, -3.2)], 96, size=5)
+    b.lathe('white', [(11, -3.2), (12, -1.2), (12.5, -.9), (12.5, .1), (11.9, .1), (11.9, 0)], 96)
     b.lathe('sand', [(12.5, -.66), (12.64, -.6), (12.64, -.2), (12.5, -.14)], 64)
     b.lathe('sand', [(4.8, -15.4), (5, -15.2), (5, -14.9), (4.8, -14.7)], 32)
     for i in range(18):                              # 碗底两圈叶形浮雕
@@ -111,14 +113,16 @@ def deck(b, c):
         b.lathe('sand', [(.4, 3.1), (.47, 3.15), (.47, 3.35), (.42, 3.4)], 14, local=m)
         c.cyl('COL', .5, .5, 0, 6.2, 8, x, y)
     ops = [(-1.5 * PI + TAU * (i + .5) / n, 2.3, 3.95, 4) for i in range(n)]
-    b.round_wall('white', 11, 10.3, 3.95, 7, ops, step=1.2)
+    b.round_wall('relief', 11, 10.3, 3.95, 7, ops, step=1.2)
     for i in range(n):                               # 拱肩圆形浮雕
         a = PI / 2 + TAU * i / n
         b.ball('sand', (11 * math.cos(a), 11 * math.sin(a), 6), (.14, .42, .42), 12, 8, (0, 0, a))
     # 素白穹顶 + 环形圆窗
     b.ring('white', 9.8, 11.9, 6.9, 7.35, 64)
     b.ring('sand', 11.85, 12, 7.02, 7.22, 64)
-    b.dome('white', 11.4, 7.35, 8.6, 64, 16, .03)
+    b.dome('white', 11.4, 7.35, 8.6, 96, 24, .03)
+    b.lathe('relief', [(11.44 * (math.cos(t) + .03 * math.sin(2 * t)), 7.35 + 8.63 * math.sin(t)) for t in (.02, .08, .14, .2)], 96)
+    b.lathe('relief', [(11.44 * (math.cos(t) + .03 * math.sin(2 * t)), 7.35 + 8.63 * math.sin(t)) for t in (.74, .82, .9, .98)], 96)
     b.dome('white', 10.3, 6.8, 6.4, 48, 12, inside=True)
     for i in range(10):
         a = -PI / 2 + TAU * i / 10
@@ -127,7 +131,7 @@ def deck(b, c):
         p = Matrix.Translation((r * math.cos(a), r * math.sin(a), 7.35 + 8.6 * math.sin(t))) @ Matrix.Rotation(a, 4, 'Z') @ Matrix.Rotation(PI / 2 - .55, 4, 'Y')
         for mat, prof in (('white', [(1.55, -.4), (1.55, .32), (1.3, .38)]), ('sand', [(1.3, .38), (1.05, .3)]),
                           ('white', [(1.05, .3), (.95, .42), (.72, .42), (.72, .26)]), ('dark', [(.74, .27), (0, .27)])):
-            b.lathe(mat, prof, 20, local=p)
+            b.lathe(mat, prof, 32, local=p)
     for i in range(20):                              # 顶部放射状石棱
         a = TAU * i / 20
         pts = [(11.45 * (math.cos(t) + .03 * math.sin(2 * t)) * math.cos(a), 11.45 * (math.cos(t) + .03 * math.sin(2 * t)) * math.sin(a), 7.38 + 8.62 * math.sin(t))

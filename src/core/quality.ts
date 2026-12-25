@@ -12,24 +12,28 @@ export interface Tier {
   msaa: boolean;
   /** 网页模式的像素比上限。 */
   dpr: number;
+  /** 阴影贴图边长；0 表示不开阴影。 */
   shadow: number;
+  /** 材质：2 = PBR（反照率 + 法线 + 粗糙度 + 天光反射），1 = 反照率 + 法线，0 = 顶点色。 */
+  surface: 0 | 1 | 2;
+  /** 单 pass 后处理（泛光、墨线、色调映射、暗角）。 */
+  post: boolean;
   anisotropy: number;
-  /** 云下薄云的层数与积云数量。 */
-  sheets: number;
-  cumulus: number;
+  /** 积云面片数量。 */
+  puffs: number;
   /** LOD 切换距离与剔除距离的倍率。 */
   reach: number;
 }
 
 export const TIERS: Record<TierName, Tier> = {
-  low: { label: 'Low', scale: 0.81, foveation: 0.8, msaa: false, dpr: 1, shadow: 1024, anisotropy: 2, sheets: 1, cumulus: 9, reach: 0.6 },
-  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, anisotropy: 4, sheets: 1, cumulus: 18, reach: 0.8 },
-  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, anisotropy: 8, sheets: 2, cumulus: 36, reach: 1 },
+  low: { label: 'Low', scale: 0.81, foveation: 0.8, msaa: false, dpr: 1, shadow: 0, surface: 0, post: false, anisotropy: 2, puffs: 40, reach: 0.6 },
+  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, surface: 1, post: false, anisotropy: 4, puffs: 75, reach: 0.8 },
+  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, surface: 2, post: true, anisotropy: 8, puffs: 130, reach: 1 },
 };
 
 /** 双眼合计的帧预算；统计面板与 benchmark 都以此判定是否达标。 */
 export const BUDGET = {
-  hz: 90, frameMs: 1000 / 90, logicMs: 1.5, cpuMs: 4, gpuMs: 8, calls: 150, triangles: 600_000, textureMB: 64,
+  hz: 90, frameMs: 1000 / 90, logicMs: 1.5, cpuMs: 4, gpuMs: 8, calls: 200, triangles: 1_200_000, textureMB: 128,
 } as const;
 
 const KEY = 'dragon-ball.quality';
@@ -79,10 +83,9 @@ export class Quality {
     try { localStorage.setItem(KEY, mode); } catch { /* 隐私模式 */ }
   }
 
-  /** 减少画面内容（云层、积云、远处植被），不影响清晰度。 */
+  /** 减少画面内容（积云、远处植被），不影响清晰度。 */
   thin() {
-    this.now.sheets = Math.max(1, this.now.sheets - 1);
-    this.now.cumulus = Math.ceil(this.now.cumulus * 0.5);
+    this.now.puffs = Math.ceil(this.now.puffs * 0.6);
     this.now.reach *= 0.7;
   }
 }

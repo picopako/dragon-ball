@@ -1,4 +1,4 @@
-import { CylinderGeometry, Group, Mesh, MeshLambertMaterial, Ray, Scene, Sphere, Vector3 } from 'three';
+import { CylinderGeometry, Group, Matrix4, Mesh, MeshLambertMaterial, Ray, Scene, Sphere, Vector3, type Material } from 'three';
 import type { Capsule } from 'three/addons/math/Capsule.js';
 import type { Octree } from 'three/addons/math/Octree.js';
 import { CLOUD_Y, DECK_Y, LOOKOUT_Y, VOID_ORIGIN } from '../core/config';
@@ -8,6 +8,7 @@ import { Actor } from './actor';
 import { buildStage, type Anchor, type Materials, type ModelName, type Stage } from './assets';
 import { Clouds } from './clouds';
 import type { Sky } from './sky';
+import type { CloudMaps } from './textures';
 
 export type Region = 'ground' | 'tower' | 'lookout' | 'void';
 
@@ -40,7 +41,7 @@ export class World {
   private seenReach = 0;
   private shadowDirty = true;
 
-  constructor(scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, materials: Materials, private readonly tier: Tier) {
+  constructor(scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, materials: Materials, private readonly tier: Tier, maps: CloudMaps) {
     this.stages = {
       lookout: buildStage(models.lookout, new Vector3(0, LOOKOUT_Y, 0), materials),
       tower: buildStage(models.tower, new Vector3(), materials),
@@ -50,7 +51,7 @@ export class World {
     const { lookout, tower, sanctuary, timechamber } = this.stages;
     this.anchors = Object.assign({}, ...Object.values(this.stages).map((s) => s.anchors));
     this.colliders = [lookout, tower, sanctuary, timechamber].map((s) => s.collider);
-    this.clouds = new Clouds(models.clouds, tier);
+    this.clouds = new Clouds(maps, tier);
     for (const m of [models.korin, models.upa, models.kami]) materials.dress(m);
 
     const a = this.anchors;
@@ -62,11 +63,34 @@ export class World {
       this.korin.root, this.upa.root, this.kami.root);
     scene.add(this.outdoors, timechamber.root);
     timechamber.root.visible = false;
+    if (tier.surface) this.mirror(timechamber.root);
     this.interiors = [
       a.palace_hall.position.clone().setY(a.palace_hall.position.y + 5),
       a.chamber_lamp.position, a.annex_0.position, a.annex_1.position,
       new Vector3(0, DECK_Y + 4.6, 0),
     ];
+  }
+
+  /** 时间屋的抛光地面：把建筑沿地面镜像一份放在半透明大理石之下，省去反射 pass。 */
+  private mirror(root: Group) {
+    const flipped = new Group();
+    for (const o of [...root.children] as Mesh[]) {
+      if (o.name.endsWith('_stone')) {
+        const m = (o.material as Material).clone();
+        Object.assign(m, { transparent: true, opacity: 0.8 });
+        o.material = m;
+        o.renderOrder = 120; // 天穹之后，叠在倒影之上
+        o.castShadow = false;
+        continue;
+      }
+      const copy = new Mesh(o.geometry, o.material);
+      copy.applyMatrix4(new Matrix4().makeScale(1, -1, 1).multiply(o.matrixWorld));
+      flipped.add(copy);
+    }
+    root.add(flipped);
+    flipped.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; });
+    flipped.updateMatrixWorld(true);
+    // 镜像物不受父级矩阵影响：根节点矩阵为单位阵
   }
 
   /** 如意棒：从卡林塔顶直通天神殿底座。 */
@@ -101,7 +125,7 @@ export class World {
     if (inVoid) this.sky.focusShadow(VOID_ORIGIN, 24);
     else if (region === 'lookout') this.sky.focusShadow(new Vector3(0, LOOKOUT_Y + 4, 0), 68);
     else if (region === 'tower') this.sky.focusShadow(new Vector3(0, DECK_Y + 4, 0), 22);
-    else this.sky.focusShadow(new Vector3(0, 4, -14), 62);
+    else this.sky.focusShadow(new Vector3(4, 4, 66), 58);
   }
 
   /** 户外按高度划分区域。 */
