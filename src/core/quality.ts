@@ -19,16 +19,16 @@ export interface Tier {
   /** 单 pass 后处理（泛光、墨线、色调映射、暗角）。 */
   post: boolean;
   anisotropy: number;
-  /** 积云面片数量。 */
+  /** 积云面片数量，相对 High 档的比例。 */
   puffs: number;
   /** LOD 切换距离与剔除距离的倍率。 */
   reach: number;
 }
 
 export const TIERS: Record<TierName, Tier> = {
-  low: { label: 'Low', scale: 0.81, foveation: 0.8, msaa: false, dpr: 1, shadow: 0, surface: 0, post: false, anisotropy: 2, puffs: 40, reach: 0.6 },
-  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, surface: 1, post: false, anisotropy: 4, puffs: 75, reach: 0.8 },
-  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, surface: 2, post: true, anisotropy: 8, puffs: 130, reach: 1 },
+  low: { label: 'Low', scale: 0.81, foveation: 0.8, msaa: false, dpr: 1, shadow: 0, surface: 0, post: false, anisotropy: 2, puffs: 0.3, reach: 0.6 },
+  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, surface: 1, post: false, anisotropy: 4, puffs: 0.6, reach: 0.8 },
+  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, surface: 2, post: true, anisotropy: 8, puffs: 1, reach: 1 },
 };
 
 /** 双眼合计的帧预算；统计面板与 benchmark 都以此判定是否达标。 */
@@ -85,7 +85,7 @@ export class Quality {
 
   /** 减少画面内容（积云、远处植被），不影响清晰度。 */
   thin() {
-    this.now.puffs = Math.ceil(this.now.puffs * 0.6);
+    this.now.puffs = this.now.puffs * 0.6;
     this.now.reach *= 0.7;
   }
 }

@@ -6,6 +6,7 @@ import { CLOUD_Y, SUN_DIR } from '../core/config';
 import { lerp, smoothstep } from '../core/math';
 
 const HORIZON = new Color('#cfe5f2');
+const DEEP = new Color('#6fa6cf');
 /** 纯白虚空：超过 1，色调映射后才是真正的白。 */
 const WHITE = new Color(2.6, 2.55, 2.42);
 const FOG_DENSITY = 0.00042;
@@ -116,12 +117,14 @@ export class Sky {
   update(camera: Vector3, inVoid: boolean, cloud: number, indoor: number) {
     this.dome.position.copy(camera);
     this.dome.material.uniforms.uWhite.value = inVoid ? 1 : cloud;
-    this.fog.color.copy(inVoid ? WHITE : HORIZON).lerp(WHITE, cloud);
-    this.fog.density = inVoid ? 0.0085 : lerp(FOG_DENSITY * (1 + 1.6 * smoothstep(190, 290, camera.y) * +(camera.y < CLOUD_Y)), 0.045, cloud * cloud);
+    // 塔顶高度俯瞰时大地没入蓝色空气（概念图 02）
+    const tower = camera.y < CLOUD_Y ? smoothstep(190, 285, camera.y) : 0;
+    this.fog.color.copy(inVoid ? WHITE : HORIZON).lerp(DEEP, tower).lerp(WHITE, cloud);
+    this.fog.density = inVoid ? 0.006 : lerp(FOG_DENSITY * (1 + 3.2 * tower), 0.045, cloud * cloud);
     this.hemi.color.set(inVoid ? '#fbfcff' : '#dfe8ff');
     const ambient = this.ibl ? IBL_AMBIENT : AMBIENT;
-    this.hemi.intensity = inVoid ? (this.ibl ? 0.9 : 2.8) : lerp(ambient, ambient + INDOOR - AMBIENT, indoor);
-    this.scene.environmentIntensity = inVoid ? 0.55 : 0.62;
+    this.hemi.intensity = inVoid ? (this.ibl ? 0.45 : 2.8) : lerp(ambient, ambient + INDOOR - AMBIENT, indoor);
+    this.scene.environmentIntensity = inVoid ? 0.42 : 0.62;
     this.sun.intensity = inVoid ? 3.4 : SUN;
   }
 }

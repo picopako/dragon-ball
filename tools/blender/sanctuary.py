@@ -76,7 +76,7 @@ def meadow():
     """起飞点附近的草簇与野花，远处交给地面贴图。"""
     rnd = random.Random(12)
     grass = foliage.tuft('tuft', width=.75, height=.55, tint=(.95, 1.02, .75))
-    flower = foliage.tuft('flower', 'flower', .8, .72, 2)
+    flower = foliage.tuft('flower', 'flower', .95, .85, 2)
     bush = foliage.shrub('bush', 24, .5)
     n = 0
     while n < 3400:
@@ -85,7 +85,7 @@ def meadow():
         if math.hypot(x, y) < 17 or math.hypot(x - 7, y + 82) < 4.5 or noise.noise(Vector((x / 7, y / 7, 2))) < -.28:
             continue
         patch = noise.noise(Vector((x / 11, y / 11, 5)))
-        link_copy(flower if patch > .12 and rnd.random() < .6 else grass, x, y, height(x, y) - .03, rnd.uniform(0, TAU), rnd.uniform(.65, 1.3))
+        link_copy(flower if patch > .04 and rnd.random() < .5 else grass, x, y, height(x, y) - .03, rnd.uniform(0, TAU), rnd.uniform(.65, 1.3))
         n += 1
     for x, y, k in ((-15, -91, 1.1), (-17, -88, .8), (15.5, -94, 1.2), (18, -92.5, .9), (25, -85, 1.3), (-26, -80, 1.2)):
         link_copy(bush, x, y, height(x, y) - .1, x, k)

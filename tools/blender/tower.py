@@ -76,15 +76,6 @@ def deck(b, c):
     b.lathe('white', [(11, -3.2), (12, -1.2), (12.5, -.9), (12.5, .1), (11.9, .1), (11.9, 0)], 96)
     b.lathe('sand', [(12.5, -.66), (12.64, -.6), (12.64, -.2), (12.5, -.14)], 64)
     b.lathe('sand', [(4.8, -15.4), (5, -15.2), (5, -14.9), (4.8, -14.7)], 32)
-    for i in range(18):                              # 碗底两圈叶形浮雕
-        a = TAU * i / 18
-        for r, z, h in ((10.2, -4.4, 1.7), (7.3, -8.1, 1.4)):
-            k = math.radians(20) * .42
-            pts = [((r + 1.5 * (q / 8 - .5) ** 2) * math.cos(a + k * math.cos(PI * q / 8)), (r + 1.5 * (q / 8 - .5) ** 2) * math.sin(a + k * math.cos(PI * q / 8)),
-                    z - h * math.sin(PI * q / 8) + h * .9) for q in range(9)]
-            rr = lambda z: 9 + (z + 6.2) * .667 if z > -6.2 else 6.6 + (z + 9) * .857
-            pts = [(rr(p[2]) * p[0] / math.hypot(p[0], p[1]) * 1.012, rr(p[2]) * p[1] / math.hypot(p[0], p[1]) * 1.012, p[2]) for p in pts]
-            b.tube('sand', pts, .11, 4)
     b.lathe('sand', [(11.9, 0), (10.6, 0)], 64)
     b.lathe('tile', [(10.6, 0), (4.2, 0)], 64)
     b.lathe('sand', [(4.2, 0), (3.8, 0)], 48)
@@ -130,7 +121,7 @@ def deck(b, c):
         r = 11.4 * (math.cos(t) + .03 * math.sin(2 * t))
         p = Matrix.Translation((r * math.cos(a), r * math.sin(a), 7.35 + 8.6 * math.sin(t))) @ Matrix.Rotation(a, 4, 'Z') @ Matrix.Rotation(PI / 2 - .55, 4, 'Y')
         for mat, prof in (('white', [(1.55, -.4), (1.55, .32), (1.3, .38)]), ('sand', [(1.3, .38), (1.05, .3)]),
-                          ('white', [(1.05, .3), (.95, .42), (.72, .42), (.72, .26)]), ('dark', [(.74, .27), (0, .27)])):
+                          ('white', [(1.05, .3), (.95, .42), (.72, .42), (.72, .05)]), ('dark', [(.8, .1), (0, .1)])):
             b.lathe(mat, prof, 32, local=p)
     for i in range(20):                              # 顶部放射状石棱
         a = TAU * i / 20
@@ -173,10 +164,11 @@ def deck(b, c):
 
 def build():
     reset()
-    b, c = Builder('tower'), Builder('tower')
+    b, d, c = Builder('tower'), Builder('deck'), Builder('tower')
     shaft(b, c)
-    deck(b, c)
-    b.build(ao=1.6)
+    deck(d, c)
+    b.build(ao=1.6, origin=(0, 0, 140))
+    d.build(ao=1.6, origin=(0, 0, DECK))
     c.build()
     export('tower.glb')
 

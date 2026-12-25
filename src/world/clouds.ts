@@ -4,7 +4,7 @@ import {
 } from 'three';
 import { CLOUD_HALF, CLOUD_Y, LOOKOUT_Y, SUN_DIR } from '../core/config';
 import { seeded, smoothstep } from '../core/math';
-import { TIERS, type Tier } from '../core/quality';
+import type { Tier } from '../core/quality';
 import type { CloudMaps } from './textures';
 
 /** 云海底面高度；贴图高度加上去后云顶约在 530 m，贴着神殿碗底。 */
@@ -103,12 +103,14 @@ export class Clouds {
       uTime: { value: 0 }, uSun: { value: SUN_DIR }, uHead: { value: new Vector3() },
       /** 穿云程度，越大越白。 */
       uWhite: { value: 0 },
+      /** 云海之上暗部偏暖（概念图 03），云下偏蓝（概念图 01 / 02）。 */
+      uWarm: { value: 1 },
     };
     this.sea = this.makeSea();
     this.sheet = this.makeSheet();
     const material = this.puffMaterial();
-    this.above = new PuffField(this.scatterAbove(TIERS.high.puffs), material);
-    this.below = new PuffField(this.scatterBelow(TIERS.high.puffs), material);
+    this.above = new PuffField(this.scatterAbove(270), material);
+    this.below = new PuffField(this.scatterBelow(140), material);
     this.group.add(this.sea, this.sheet, this.above.mesh, this.below.mesh);
   }
 
@@ -123,11 +125,11 @@ export class Clouds {
         void main() {
           vec4 w = modelMatrix * vec4(position, 1.0);
           float dist = length(position.xz);
-          float lod = clamp(log2(max(dist, 1.0) * 0.034), 0.0, 5.0);
+          float lod = clamp(log2(max(dist, 1.0) * 0.034) + 1.6, 1.6, 5.5);
           vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
           float near = textureLod(uSea, (w.xz + drift) / 560.0, lod).r;
           float wide = textureLod(uSea, (w.xz + drift) / 3100.0 + 0.37, 5.0).r;
-          w.y += near * 92.0 * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0;
+          w.y += near * 58.0 * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0;
           // 镜头附近压低云面，贴着云飞时不会钻进网格里
           w.y = min(w.y, uHead.y - 9.0 + dist * 0.16);
           vPos = w.xyz;
@@ -142,16 +144,14 @@ export class Clouds {
         void main() {
           vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
           vec2 p = vPos.xz + drift;
-          vec4 near = texture2D(uSea, p / 560.0);
+          vec4 near = texture2D(uSea, p / 560.0, 1.8); // 往模糊的一级偏，云面才不会像岩石
           vec4 wide = textureLod(uSea, p / 3100.0 + 0.37, 5.0);
-          vec4 fine = texture2D(uSea, p / 173.0 + 0.61);
           vec3 view = vPos - uHead;
           float dist = length(view);
           view /= max(dist, 1.0);
           float light = near.g * mix(0.75, 1.25, wide.g);
-          light *= mix(1.0, 0.72 + 0.5 * fine.g, 1.0 - smoothstep(300.0, 1100.0, dist));
           float open = near.b;
-          light = light * smoothstep(0.12, 0.62, open) * 0.92 + open * 0.10;
+          light = light * 0.62 + open * 0.42;
           // 神殿投在云上的影子
           vec2 fall = (vPos.xz + uSun.xz / uSun.y * (${LOOKOUT_Y.toFixed(1)} - vPos.y)) / 66.0;
           light *= mix(0.42, 1.0, smoothstep(0.72, 1.25, length(fall)));
@@ -207,7 +207,7 @@ export class Clouds {
       fragmentShader: /* glsl */ `
         uniform sampler2D uA, uB;
         uniform vec3 uHead, uSun;
-        uniform float uWhite;
+        uniform float uWhite, uWarm;
         varying vec2 vUv, vCellUv;
         varying vec3 vSun, vWorld;
         varying float vAlpha, vFlip;
@@ -219,12 +219,14 @@ export class Clouds {
           if (alpha < 0.004) discard;
           vec3 b = texture2D(uB, vCellUv).rgb;
           float side = (vSun.x > 0.0) == (vFlip < 0.5) ? a.r : a.g;
-          vec3 k = vSun * vSun;
+          // 压低正面分量：正午顺光也保留侧光的体积感
+          vec3 k = vSun * vSun * vec3(1.0, 1.0, 0.45);
+          k /= k.x + k.y + k.z;
           float light = side * k.x + (vSun.y > 0.0 ? a.b : b.b) * k.y + (vSun.z > 0.0 ? b.r : b.g) * k.z;
           light = light * 0.86 + a.b * 0.16;
-          light = smoothstep(0.10, 0.88, light);
+          light = smoothstep(0.10, 1.02, light);
           // 积云的暗面映着天光，偏淡蓝紫；受光面是奶油白（概念图 02）
-          vec3 col = mix(vec3(0.46, 0.50, 0.66), vec3(0.98, 0.84, 0.66), smoothstep(0.0, 0.5, light));
+          vec3 col = mix(uWarm > 0.5 ? vec3(0.62, 0.50, 0.50) : vec3(0.44, 0.50, 0.68), vec3(1.0, 0.80, 0.56), smoothstep(0.0, 0.5, light));
           col = mix(col, LIGHT, smoothstep(0.3, 0.95, light));
           // 逆光时边缘最薄处透亮
           float back = pow(max(-vSun.z, 0.0), 2.0);
@@ -241,10 +243,11 @@ export class Clouds {
   private scatterAbove(count: number) {
     const rnd = seeded(17);
     return Array.from({ length: count }, (_, i): Puff => {
-      const kind = i % 5, a = rnd() * Math.PI * 2;
-      const [d, size, y, alpha] = kind < 2 ? [1700 + rnd() * 2300, 260 + rnd() * 460, SEA_BASE + 92, 1]
-        : kind < 4 ? [210 + rnd() ** 1.3 * 1300, 70 + rnd() * 150, SEA_BASE + 84 + rnd() * 26, 1]
-          : [92 + rnd() * 90, 46 + rnd() * 46, 512 + rnd() * 34, 0.85];
+      const kind = i % 6, a = i * 2.39996 + rnd() * 0.9;
+      const u = i / count, out = 95 + 2100 * u ** 1.5 + rnd() * 60;
+      const [d, size, y, alpha] = kind === 0 ? [2000 + rnd() * 2100, 280 + rnd() * 420, SEA_BASE + 84, 1]
+        : kind === 1 && u < 0.5 ? [84 + rnd() * 60, 40 + rnd() * 34, 508 + rnd() * 30, 0.85]
+          : [out, 66 + out * 0.13 + rnd() * 60, SEA_BASE + 58 + rnd() * 34, 1];
       return { x: Math.cos(a) * d, y, z: Math.sin(a) * d, size, cell: Math.floor(rnd() * 16), alpha, high: 0 };
     });
   }
@@ -314,7 +317,8 @@ export class Clouds {
     this.sheet.visible = this.below.mesh.visible = !high;
     this.sea.position.x = camera.x;
     this.sea.position.z = camera.z;
-    (high ? this.above : this.below).update(camera, this.tier.puffs / TIERS.high.puffs);
+    (high ? this.above : this.below).update(camera, this.tier.puffs);
+    this.shared.uWarm.value = +high;
     this.shared.uTime.value = time;
     this.shared.uHead.value.copy(camera);
     this.shared.uWhite.value = smoothstep(0, 0.8, Clouds.density(camera.y));

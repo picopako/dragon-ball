@@ -77,7 +77,7 @@ export class World {
     for (const o of [...root.children] as Mesh[]) {
       if (o.name.endsWith('_stone')) {
         const m = (o.material as Material).clone();
-        Object.assign(m, { transparent: true, opacity: 0.8 });
+        Object.assign(m, { transparent: true, opacity: 0.86 });
         o.material = m;
         o.renderOrder = 120; // 天穹之后，叠在倒影之上
         o.castShadow = false;

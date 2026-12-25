@@ -85,6 +85,26 @@ UNTINTED = ('crystal',)                          # 其余材质导出时都必�
 SIZE = {'tile': 4.0, 'stone': 6.0, 'plaster': 4.0, 'roof': 2.0, 'relief': 4.0, 'wood': 1.0, 'rock': 9.0, 'grass': 6.0, 'gold': 1.0}
 
 
+def precise_positions():
+    """导出器给位置只留 12 位尾数且三个分量共用指数：离原点 300 m 处步长约 15 cm，圆窗会变成锯齿。
+
+    位置改用 16 位，其余属性不变；离原点远的部件另见 Builder.build 的 origin。
+    """
+    from io_scene_gltf2.io.exp import meshopt
+    encoder = meshopt.MeshoptEncoder
+    if getattr(encoder, 'precise', False):
+        return
+    original, bits = encoder.encode_attribute, meshopt.EXP_FILTER_BITS
+
+    def encode(name, *args):
+        meshopt.EXP_FILTER_BITS = 16 if name == 'POSITION' else bits
+        try:
+            return original(name, *args)
+        finally:
+            meshopt.EXP_FILTER_BITS = bits
+    encoder.encode_attribute, encoder.precise = staticmethod(encode), True
+
+
 def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     random.seed(7)
@@ -363,11 +383,12 @@ class Builder:
                   [(a * r_out, *rest) for a, *rest in openings], step)
 
     # ---- 输出 ----
-    def build(self, smooth_angle=38, into=None, ao=0.0, name=None):
+    def build(self, smooth_angle=38, into=None, ao=0.0, name=None, origin=(0, 0, 0)):
         """每种目标材质产出一个网格。
 
         into: 把除发光体外的所有部件并入同一材质（实例化原型用，保证一种物件一次绘制）。
         ao:   >0 时按此半径（米）烘焙环境光遮蔽到顶点色。
+        origin: 物体原点。远离世界原点的部件把几何存成相对坐标，由节点平移还原，不损失精度。
         """
         name = name or self.name
         groups = {}
@@ -433,6 +454,10 @@ class Builder:
             objs.append(obj)
         if ao:
             occlude([o for o in objs if not o.name.startswith('COL_')], ao)
+        if any(origin):
+            for o in objs:
+                o.data.transform(Matrix.Translation(-Vector(origin)))
+                o.location = origin
         return objs
 
 
@@ -551,6 +576,7 @@ def export(filename):
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, filename)
     bpy.context.view_layer.update()
+    precise_positions()
     bpy.ops.export_scene.gltf(
         filepath=path, export_format='GLB', export_yup=True, export_apply=False,
         export_animations=False, export_cameras=False, export_lights=False,

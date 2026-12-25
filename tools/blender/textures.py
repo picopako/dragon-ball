@@ -266,8 +266,8 @@ def gold(n=512):
     x, y = grid(n)
     plain = y < .5
     ink = step(.02, .28, h)
-    top = mix(rgb('#b98a48'), rgb('#fff0c0'), np.clip(ink * .75 + h * .25, 0, 1))
-    col = np.where(plain[..., None], mix(rgb('#e8c98a'), rgb('#fff3cf'), f), top * (.88 + .2 * f)[..., None])
+    top = mix(rgb('#bba888'), rgb('#fffaf0'), np.clip(ink * .75 + h * .25, 0, 1))
+    col = np.where(plain[..., None], mix(rgb('#ece0c8'), rgb('#fffaf0'), f), top * (.88 + .2 * f)[..., None])
     return np.clip(col, 0, 1), normal_map(np.where(plain, f * 1.2, h * 5 + f * .5), .8), np.clip(np.where(plain, .3 + .22 * f, .62 - .36 * ink), 0, 1)
 
 
@@ -456,10 +456,10 @@ def leaf_atlas(n=1024):
         x, y = n * rng.uniform(.56, .94), n * rng.uniform(.83, .965)
         leaf(x, n * .75, y - n * .75, 2, PI / 2, .3, rib=False)
         p = petals[k % 6]
-        r = rng.uniform(10, 16)
+        r = rng.uniform(17, 25)
         for q in range(6):
             leaf(x, y, r, r * .42, TAU * q / 6 + k, .6, p[0], p[1], rib=False, ink=.3)
-        leaf(x - 4, y, 8, 4, 0, .8, '#d08a1c', '#ffd84a', rib=False, ink=.2)
+        leaf(x - 6, y, 12, 6, 0, .8, '#d08a1c', '#ffd84a', rib=False, ink=.2)
     # 蕨叶（盆栽细叶）
     for k in range(20):
         t = k / 20
