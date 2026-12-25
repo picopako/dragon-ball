@@ -24,6 +24,7 @@ export class Actor {
   waving = 0;
   private readonly parts: Partial<Record<'body' | 'head' | 'eyes' | 'arm' | 'armb' | 'tail' | 'sash', Object3D>> = {};
   private wave = 0;
+  private readonly outlines: Mesh[] = [];
 
   constructor(model: Group, readonly height: number, private readonly phase = 0, outline = true) {
     this.root.add(model);
@@ -37,7 +38,10 @@ export class Actor {
     });
     for (const mesh of meshes) {
       mesh.castShadow = mesh.receiveShadow = true;
-      if (outline && mesh.parent !== this.parts.eyes) mesh.add(new Mesh(mesh.geometry, OUTLINE));
+      if (!outline || mesh.parent === this.parts.eyes) continue;
+      const line = new Mesh(mesh.geometry, OUTLINE);
+      this.outlines.push(line);
+      mesh.add(line);
     }
   }
 
@@ -50,6 +54,11 @@ export class Actor {
 
   headPosition(out: Vector3) {
     return out.copy(this.root.position).setY(this.root.position.y + this.height * this.root.scale.y);
+  }
+
+  /** 远处看不出描边，省掉一半面数。 */
+  set near(near: boolean) {
+    for (const o of this.outlines) o.visible = near;
   }
 
   faceTo(target: Vector3) {
@@ -67,7 +76,7 @@ export class Actor {
     head?.rotation.set(Math.sin(t * 2.1 - 0.7) * 0.018, Math.sin(t * 0.37) * 0.10, Math.sin(t * 0.53 + 1) * 0.045);
     // 每 3.7 秒眨一次眼，历时约 0.16 秒
     const blink = Math.abs(((t % 3.7) - 0.08) / 0.08);
-    if (eyes) eyes.scale.y = blink < 1 ? 0.08 + 0.92 * blink : 1;
+    if (eyes) eyes.scale.y = blink < 1 ? Math.max(0.01, blink) : 1;
     // 哪只手挥取决于模型（卡林仙人右手拄杖），转向按枢轴所在的一侧取反
     if (arm) arm.rotation.z = -Math.sign(arm.position.x) * (breath * 0.02 + this.wave * (0.12 + Math.sin(t * 7) * 0.28));
     if (armb) armb.rotation.set(breath * 0.03, 0, -breath * 0.025);

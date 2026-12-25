@@ -207,6 +207,7 @@ export class World {
       const d = actor.root.position.distanceTo(player);
       actor.root.visible = !inVoid && d < 180 * this.tier.reach && above === (actor === this.kami);
       if (!actor.root.visible) continue;
+      actor.near = d < 30;
       actor.waving = d < 60 && d > 3.2 ? 1 : 0;
       if (d < 60) actor.faceTo(player);
       actor.update(dt, time);

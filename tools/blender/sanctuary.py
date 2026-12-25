@@ -72,6 +72,9 @@ def forest():
     drop(pine + oak)
 
 
+UPA = (3.5, -95)                 # 乌帕站在起飞点右前方，出发时正好在画面里
+
+
 def meadow():
     """起飞点附近的草簇与野花，远处交给地面贴图。"""
     rnd = random.Random(12)
@@ -85,8 +88,10 @@ def meadow():
         if math.hypot(x, y) < 17 or math.hypot(x - 7, y + 82) < 4.5 or noise.noise(Vector((x / 7, y / 7, 2))) < -.28:
             continue
         patch = noise.noise(Vector((x / 11, y / 11, 5)))
-        link_copy(flower if patch > .04 and rnd.random() < .5 else grass, x, y, height(x, y) - .03, rnd.uniform(0, TAU), rnd.uniform(.65, 1.3))
+        kind, rot, k = flower if patch > .04 and rnd.random() < .5 else grass, rnd.uniform(0, TAU), rnd.uniform(.65, 1.3)
         n += 1
+        if math.hypot(x - UPA[0], y - UPA[1]) > 1.5:     # 脚边留空；先抽完随机数，其余草的位置不变
+            link_copy(kind, x, y, height(x, y) - .03, rot, k)
     for x, y, k in ((-15, -91, 1.1), (-17, -88, .8), (15.5, -94, 1.2), (18, -92.5, .9), (25, -85, 1.3), (-26, -80, 1.2)):
         link_copy(bush, x, y, height(x, y) - .1, x, k)
     drop(grass + flower + bush)
@@ -205,7 +210,7 @@ def camp(b, c):
         b.tube('wood', [(.7 * math.cos(a), .7 * math.sin(a), .08), (-.5 * math.cos(a), -.5 * math.sin(a), .42)], .08, 6)
     b.at()
     c.at()
-    anchor('upa', 5.6, -87.5, 0)
+    anchor('upa', *UPA, 0)
     anchor('takeoff', 0, -96, 0)
 
 

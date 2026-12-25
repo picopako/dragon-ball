@@ -158,12 +158,12 @@ def lock(b, base, tip, width, color, bend=(0, 0, 0), thick=.55, front=FRONT, seg
     p, q = Vector(base), Vector(tip)
     m = (p + q) / 2 + Vector(bend)
     rows = []
-    for k in range(9):
-        t = k / 8
+    for k in range(10):
+        t = k / 9
         c = p * (1 - t) ** 2 + m * 2 * t * (1 - t) + q * t * t
         w = width * (1 - t ** 1.7) * (.82 + .5 * t * (1 - t)) + .0012
         rows.append((*c, w, w * thick))
-    loft(b, rows, color, seg, 2, front, (1, 0))
+    loft(b, rows, color, seg, 1, front, (1, 0))
 
 
 def hand(b, m, color, pose='open', s=1, k=1.0):
@@ -195,7 +195,7 @@ def pointing(p, direction, palm):
 def band(b, tree, path, width, color, th=.008):
     """贴着身体绕行的带子。path: [(角度, z)]，-90° 为正面。"""
     rows = []
-    for a, z in spline(path, 6):
+    for a, z in spline(path, 3 if len(path) > 3 else 5):
         d = Vector((math.cos(a), math.sin(a), 0))
         p, n, *_ = tree.ray_cast(d * 2 + Vector((0, 0, z)), -d)
         rows.append((p, n))

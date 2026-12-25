@@ -1,4 +1,5 @@
 // 任意机位截图，调试用：node tests/zoom.mjs 名称 区域 ex,ey,ez tx,ty,tz [fov] [画质]，可一次给多组，用 -- 分隔
+// 环境变量 TIME 指定动作时刻（秒），用来看呼吸、眨眼、摆尾
 // 角色近景：区域写 @角色（goku / upa / korin / kami），eye 写 方位角度,眼高,距离，tx 写注视高度；0 度为正面
 import { fileURLToPath } from 'node:url';
 import { open } from './browser.mjs';
@@ -13,12 +14,12 @@ try {
     await page.waitForFunction(() => window.__game, null, { timeout: 30000 });
     for (const [name, region, eye, target, fov = '50', q = 'high'] of jobs) {
       if (q !== quality) continue;
-      await page.evaluate(([region, eye, target, fov]) => {
+      await page.evaluate(([region, eye, target, fov, time]) => {
         const { engine, world } = window.__game, { camera } = engine;
         engine.renderer.setAnimationLoop(null);
         document.querySelector('#hud').style.display = 'none';
         let actor = null;
-        const time = 40.5;
+        
         if (region[0] === '@') {
           const id = region.slice(1), { nimbus } = window.__game.game;
           actor = id === 'goku' ? nimbus.rider : world[id];
@@ -40,7 +41,7 @@ try {
         world.setRegion(region, true);
         const seen = { position: camera.position, forward: camera.getWorldDirection(camera.position.clone()), halfAngle: 1 };
         for (let i = 0; i < 2; i++) { world.update(1 / 60, time, seen, camera.position); if (actor) actor.root.rotation.y = 0; engine.draw(); }
-      }, [region, eye, target, fov]);
+      }, [region, eye, target, fov, +(process.env.TIME ?? 40.5)]);
       await page.screenshot({ path: `${shots}zoom-${name}.png` });
     }
     await page.close();

@@ -26,7 +26,7 @@ export class Nimbus {
     this.model = model;
     model.traverse((o) => {
       if (!(o instanceof Mesh)) return;
-      o.material = new MeshLambertMaterial({ vertexColors: true, emissive: '#ffc04a', emissiveIntensity: 0.16 });
+      o.material = new MeshLambertMaterial({ vertexColors: true, color: '#ffdf8c', emissive: '#ffb52e', emissiveIntensity: 0.16 });
     });
     // 云比骑手大太多会把人衬得很小；概念图里云宽约为身高的 1.6 倍
     for (const o of model.children) o.scale.multiplyScalar(0.74);
