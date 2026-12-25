@@ -22,7 +22,7 @@ try {
   const pair = await browser.newPage({ viewport: { width: 1800, height: 506 } });
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error' || /THREE\./.test(m.text())) errors.push(m.text().slice(0, 600)); });
-  await page.goto(`${url}?debug&quality=high`);
+  await page.goto(`${url}?debug&quality=high&tweak=${process.env.TWEAK ?? ''}`);
   await page.waitForFunction(() => window.__game, null, { timeout: 30000 });
   for (const [id, view] of Object.entries(VIEWS)) {
     if (only.length && !only.includes(id)) continue;

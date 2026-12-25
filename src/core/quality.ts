@@ -14,7 +14,10 @@ export interface Tier {
   dpr: number;
   /** 阴影贴图边长；0 表示不开阴影。 */
   shadow: number;
-  /** 材质：2 = PBR（反照率 + 法线 + 粗糙度 + 天光反射），1 = 反照率 + 法线，0 = 顶点色。 */
+  /** 天光环境贴图（所有材质的环境补光）与塔下云海。 */
+  ibl: boolean;
+  /** 材质：2 = PBR（反照率 + 法线 + 粗糙度），1 = Lambert（反照率 + 法线），0 = 顶点色；金属始终是 PBR。
+   * High 用 1：双眼下比 2 省约 1.5~3 ms，画面几乎无差别；2 只留给 ?tweak=surface:2 对比。 */
   surface: 0 | 1 | 2;
   /** 单 pass 后处理（泛光、墨线、色调映射、暗角）。 */
   post: boolean;
@@ -30,14 +33,17 @@ export interface Tier {
 }
 
 export const TIERS: Record<TierName, Tier> = {
-  low: { label: 'Low', scale: 0.81, foveation: 0.8, msaa: false, dpr: 1, shadow: 0, surface: 0, post: false, samples: 0, bloom: false, ink: false, anisotropy: 2, puffs: 0.3, reach: 0.6 },
-  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, surface: 1, post: false, samples: 0, bloom: false, ink: false, anisotropy: 4, puffs: 0.6, reach: 0.8 },
-  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, surface: 2, post: true, samples: 0, bloom: true, ink: true, anisotropy: 8, puffs: 0.8, reach: 1 },
+  low: { label: 'Low', scale: 0.81, foveation: 0.8, msaa: false, dpr: 1, shadow: 0, ibl: false, surface: 0, post: false, samples: 0, bloom: false, ink: false, anisotropy: 2, puffs: 0.3, reach: 0.6 },
+  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, ibl: false, surface: 1, post: false, samples: 0, bloom: false, ink: false, anisotropy: 4, puffs: 0.6, reach: 0.8 },
+  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, ibl: true, surface: 1, post: true, samples: 0, bloom: true, ink: true, anisotropy: 8, puffs: 0.8, reach: 1 },
 };
 
-/** 双眼合计的帧预算；统计面板与 benchmark 都以此判定是否达标。 */
+/**
+ * 双眼合计的帧预算；统计面板与 benchmark 都以此判定是否达标。
+ * 后三项按实测峰值留约一成余量：基准最高 99 次 / 727k 面 / 104 MB，第三人称的小悟空另加约 26 次 / 152k 面。
+ */
 export const BUDGET = {
-  hz: 90, frameMs: 1000 / 90, logicMs: 1.5, cpuMs: 4, gpuMs: 8, calls: 200, triangles: 1_200_000, textureMB: 128,
+  hz: 90, frameMs: 1000 / 90, logicMs: 1.5, cpuMs: 4, gpuMs: 8, calls: 140, triangles: 900_000, textureMB: 112,
 } as const;
 
 const KEY = 'dragon-ball.quality';

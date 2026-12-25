@@ -42,6 +42,7 @@ node tests/zoom.mjs deck tower 9,303,22 0,300,0 50      # 近景截图 tests/sho
 | `sanctuary.py` | `sanctuary.glb` | 塔底草原、林带、岩崖、营地、远山 |
 | `timechamber.py` | `timechamber.glb` | 时间屋内部；`gateway` 是单独的 Builder，因为它不投影 |
 | `characters.py` | `korin` `goku` `upa` `kami` `.glb` | 四个角色，每个一份 |
+| `figure.py` | — | 角色造型工具：放样、五官贴片、发束、手、部件层级 |
 | `nimbus.py` | `nimbus.glb` | 筋斗云（体素融合 → 平滑 → 减面） |
 | `verify.py` | — | 翻面自检 |
 
@@ -95,7 +96,7 @@ b.build(ao=1.6); c.build()
 
 **写脚本时用“颜色名”，导出时并成“目标材质”。** `PALETTE` 给颜色，`TARGET` 给归并关系。例如 `red`、`blue`、`paint` 都并入 `matte`，颜色写进顶点色，因此只占一次绘制。
 
-- 目标材质：`matte plaster tile stone relief roof gold wood rock grass leaf glow crystal cloud`。
+- 目标材质：`matte plaster tile stone relief roof gold wood rock grass leaf glow crystal cloud toon`。
 - 一次性颜色用 `paint` 加 `color='#rrggbb'`；`color` 也可以是 `lambda v: (r, g, b)`，此时是**线性**值，`v` 是局部坐标。
 - 最终颜色 = 贴图 albedo × 顶点色（调色板色 × `color` × AO）。所以有贴图的材质，调色板色应偏亮。
 - 顶点色必须写成渲染用颜色层。`export()` 里的 `check_colors` 会断言 `COLOR_0` 存在，缺了会直接报错。
@@ -118,7 +119,7 @@ b.build(ao=1.6); c.build()
 | `link_copy(objs, …)` 放多份，再 `drop(objs)` | 共享同一网格 | 自动合并为 `InstancedMesh` |
 | `lod(objs, 'x', ratio)` | `LOD1_x` | 同名实例的远景版。切换与剔除距离在 `src/world/instances.ts` 的 `RANGES`，键是 `x_<材质>`；**没有登记就永远不切换** |
 | `anchor('korin', x, y, z, rot)` | `ANCHOR_korin` | `world.anchors.korin`，含世界位置与朝向；全部场景共用一张表，名字不能重复 |
-| `characters.finish(name, …)` | `<名>_body` `_arm` `_tail` … | `Actor` 按后缀找节点，绕其原点做动作 |
+| `figure.finish(name, …)` | `<名>_body` `_head` `_eyes` `_arm` `_armb` `_tail` `_sash` | `Actor` 按后缀找节点，绕其原点做动作 |
 | `Builder('gateway')` | `gateway_*` | `world.ts` 按前缀关掉投影 |
 
 正在使用的锚点：`landing palace_hall kami annex_0 annex_1 portal portal_exit chamber_lamp pole_top`（神殿）、`korin korin_landing pole_bottom`（塔）、`upa takeoff`（圣地）、`void_portal void_exit`（时间屋）。改名前先在 `src/` 里搜索。
@@ -207,7 +208,33 @@ npm run build && node tests/zoom.mjs gong ground 9,2.4,90 6,1.4,84 50
 
 ## 9. 改角色
 
-见 `characters.py` 顶部说明。每个部件是一个 `Builder` 加一个枢轴点；`finish()` 把几何换成以枢轴为原点，运行时直接旋转节点。角色全部并入一种材质，分块颜色来自顶点色。动作在 `src/world/actor.ts`，没有骨骼蒙皮，所以关节处要让两个部件互相插入一段，旋转时才不会露缝。
+造型在 `characters.py`，工具在 `figure.py`。做法是**立体的大形 + 平面的脸**：头、衣服、头发、手是几何，眼、眉、嘴是投影到头部曲面上的薄片。
+
+| 工具 | 用途 |
+| --- | --- |
+| `loft(b, rows, color, …)` | 沿样条放样椭圆截面，`rows` 每项 `(x, y, z, 半宽[, 半厚])`。`caps` 是两端圆头，衣领处要接近 0，否则圆头会包住脖子；`fold=folds(…)` 加衣褶 |
+| `skull(b, 中心, r, color, shape)` | 对单位球逐点变形成头 |
+| `Face(b, tree)` 的 `oval` `shape` `stroke` | 五官贴片，坐标是正视图的 (x, z)。`off` 是离曲面的高度，叠层间隔至少 1.5 mm |
+| `lock` | 一缕发束、流苏、毛簇 |
+| `hand(m, 变换, 肤色, 'open' / 'fist', s)` | 带手指的手；`s` 决定拇指在哪一侧；变换用 `pointing(手腕, 指向, 掌心朝向)` |
+| `band(b, tree, [(角度, z)…])` | 贴着身体绕行的带子：领口、背带、头带 |
+| `figure.finish(名, 部件)` | 建层级、统一烘 AO、导出 |
+
+部件是 `{名: (Builder, 枢轴[, 父部件])}`，名字固定为 `body head eyes arm armb tail sash`，除 `body` 外都可省略。`src/world/actor.ts` 按后缀取用：
+
+- `body` 呼吸；`head` 轻摆；`eyes` 竖向压扁即眨眼，闭眼的黑线画在 `head` 上，平时被眼睛盖住。
+- `arm` 是挥手的那只，枢轴在哪一侧由模型决定，运行时自动取反；`tail`、`sash` 摆动。
+- 没有骨骼蒙皮，关节处让两个部件互相插入一段，转动时才不露缝。
+
+材质名是 `toon`：两段明暗（`assets.ts` 的 `TOON_LIGHT`）加沿法线外扩的描边（`actor.ts` 的 `OUTLINE`，30 m 外不画）。
+
+近景检查，0 度为正面：
+
+```bash
+npm run models -- characters && npm run build
+node tests/zoom.mjs a @goku 0,0.9,2.9 0.75 30 -- b @goku 38,1.0,2.9 0.75 30     # 方位角,眼高,距离  注视高度  视野
+TIME=40.78 node tests/zoom.mjs blink @goku 20,0.9,2 0.95 30                      # 指定动作时刻，这一刻正在眨眼
+```
 
 ## 10. 已知坑
 

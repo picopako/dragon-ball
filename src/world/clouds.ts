@@ -324,7 +324,7 @@ export class Clouds {
 
   update(time: number, camera: Vector3, high: boolean) {
     // 塔顶高度也铺一层较低的云海；只在 High 档，且低于云层时完全不画
-    const deck = high ? 1 : this.tier.surface === 2 ? smoothstep(222, 288, camera.y) : 0;
+    const deck = high ? 1 : this.tier.ibl ? smoothstep(222, 288, camera.y) : 0;
     this.above.mesh.visible = high;
     this.sea.visible = deck > 0;
     this.shared.uSolid.value = deck;

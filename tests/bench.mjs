@@ -5,7 +5,7 @@
 // 双眼模式为左右并排的模拟（每眼 1920x1920），用来核对预算；头显实际帧率必须在真机测。
 import { checker, open } from './browser.mjs';
 
-const BUDGET = { frame: 1000 / 90, cpu: 4, calls: 200, triangles: 1_200_000, textureMB: 128 };
+const BUDGET = { frame: 1000 / 90, cpu: 4, calls: 140, triangles: 900_000, textureMB: 112 };
 const RUNS = [
   { name: '网页 High 1920x1080', query: 'quality=high', width: 1920, height: 1080 },
   { name: '模拟双眼 High 2x1920x1920', query: 'quality=high&stereo', width: 3840, height: 1920 },
@@ -39,8 +39,8 @@ try {
     check('各机位 P95 帧时间 ≤ 11.1 ms', max('costP95') <= BUDGET.frame, `最差 ${max('costP95').toFixed(2)} ms`);
     check('CPU ≤ 4 ms', max('cpu') <= BUDGET.cpu, `最差 ${max('cpu').toFixed(2)} ms`);
     check(`draw call ≤ ${BUDGET.calls}`, max('calls') > 0 && max('calls') <= BUDGET.calls, `最多 ${max('calls')}`);
-    check('三角面 ≤ 120 万', max('triangles') > 0 && max('triangles') <= BUDGET.triangles, `最多 ${(max('triangles') / 1000).toFixed(0)}k`);
-    check('纹理显存 ≤ 128 MB', textures <= BUDGET.textureMB, `${textures.toFixed(1)} MB`);
+    check(`三角面 ≤ ${BUDGET.triangles / 10000} 万`, max('triangles') > 0 && max('triangles') <= BUDGET.triangles, `最多 ${(max('triangles') / 1000).toFixed(0)}k`);
+    check(`纹理显存 ≤ ${BUDGET.textureMB} MB`, textures <= BUDGET.textureMB, `${textures.toFixed(1)} MB`);
     check('无异常', errors.length === 0, errors.join(' | ').slice(0, 300));
     await page.close();
   }

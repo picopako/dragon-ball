@@ -21,7 +21,7 @@ async function boot() {
     const engine = new Engine(canvas, new Quality(MOBILE));
     const tier = engine.quality.now;
     const [maps, models] = await Promise.all([loadCloudMaps(), loadModels((r) => hud.progress(r))]);
-    const sky = new Sky(engine.scene, engine.renderer, tier.shadow, maps.sea, tier.surface === 2);
+    const sky = new Sky(engine.scene, engine.renderer, tier.shadow, maps.sea, tier.ibl);
     const materials = new Materials(models.materials, tier, sky.environment);
     const world = new World(engine.scene, sky, models, materials, tier, maps);
     materials.dress(models.goku);

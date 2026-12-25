@@ -7,6 +7,8 @@ export interface PerfReport {
   fps: number; ms: number; p95: number;
   /** 单帧完整耗时（CPU + 等待 GPU 画完），仅 sync 模式有值。 */
   cost: number; costP95: number;
+  /** 25 分位：后台负载只会让帧变慢，较快的帧更接近真实成本。只用于归因，不用于判定达标。 */
+  costP25: number;
   /** calls / triangles 取统计窗口内的最大值。 */
   logic: number; cpu: number; gpu: number | null; calls: number; triangles: number;
   textures: number; slow: number;
@@ -95,11 +97,12 @@ export class Perf {
 
   report(): PerfReport {
     const mean = (a: number[]) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
-    const p95 = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length * 0.95)] ?? 0;
+    const at = (a: number[], q: number) => [...a].sort((x, y) => x - y)[Math.floor(a.length * q)] ?? 0;
+    const p95 = (a: number[]) => at(a, 0.95);
     const { memory } = this.renderer.info;
     const ms = mean(this.frames);
     return {
-      fps: ms ? 1000 / ms : 0, ms, p95: p95(this.frames), cost: mean(this.costs), costP95: p95(this.costs),
+      fps: ms ? 1000 / ms : 0, ms, p95: p95(this.frames), cost: mean(this.costs), costP95: p95(this.costs), costP25: at(this.costs, 0.25),
       logic: mean(this.logics), cpu: mean(this.cpus), gpu: this.gpus.length ? mean(this.gpus) : null,
       calls: Math.max(0, ...this.calls), triangles: Math.max(0, ...this.triangles), textures: memory.textures,
       slow: this.frames.filter((v) => v >= 50).length,

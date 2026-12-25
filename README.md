@@ -86,14 +86,14 @@ npm run bench      # 固定机位帧率基准（需先 build，约一分钟；�
 | --- | --- |
 | CPU | 4 ms，其中游戏逻辑 1.5 ms |
 | GPU | 8 ms |
-| draw call | 200 |
-| 三角面 | 120 万 |
-| 纹理显存（含阴影贴图） | 128 MB |
+| draw call | 140（基准实测峰值 99） |
+| 三角面 | 90 万（实测峰值 72.7 万） |
+| 纹理显存（含阴影贴图） | 112 MB（实测 104 MB） |
 | 全屏后处理 | 网页 High 1 个，其余 0 个 |
 
 | 档位 | 头显分辨率 | 注视点渲染 | MSAA | 网页 DPR 上限 | 阴影 | 材质 | 后处理 | 积云 | LOD 距离 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| High | 1.0 | 0.4 | 开 | 1.5 | 2048 | PBR + 天光反射 | 仅网页 | 0.8 | 1.0 |
+| High | 1.0 | 0.4 | 开 | 1.5 | 2048 | 反照率 + 法线 + 天光补光，金属为 PBR | 仅网页 | 0.8 | 1.0 |
 | Medium | 0.9 | 0.6 | 开 | 1.25 | 1024 | 反照率 + 法线 | 无 | 0.6 | 0.8 |
 | Low | 0.81 | 0.8 | 关 | 1.0 | 无 | 顶点色 | 无 | 0.3 | 0.6 |
 
@@ -103,7 +103,7 @@ npm run bench      # 固定机位帧率基准（需先 build，约一分钟；�
 
 主要手段：贴图全场景共用一份，颜色与 AO 烘进顶点色；重复物件实例化，按距离切换 LOD 并剔除视野外个体，双眼共用一份结果；云海上下两半只画一半；单盏方向光，阴影只在切换区域时重绘；云的光照离线算好，运行时没有光线步进。
 
-最近一次实测与未达标项见 `docs/concepts/NOTES.md`。单项成本用 `node tests/cost.mjs puffs:0.5 surface:1` 归因，环境变量 `VIEWS=4,6` 选机位。
+最近一次实测与未达标项见 `docs/concepts/NOTES.md`。单项成本用 `node tests/cost.mjs puffs:0.5 shadow:0` 归因，环境变量 `VIEWS=4,6` 选机位。
 
 `npm run bench` 每帧等 GPU 画完再计时，每个机位轮测四轮，取第二快的一轮判定，并列出最慢一轮。双眼数据是桌面 GPU 上的并排模拟，**不能代替头显真机验收**。真机上请打开统计面板，走完整条动线，记录平均帧率与 P95。
 
@@ -133,7 +133,7 @@ npm run models -- lookout tower     # 只重建指定模块
 | `timechamber.py` | `timechamber.glb` | 精神时间屋内的起居殿、双沙漏、前景拱门、反光地面 |
 | `tower.py` | `tower.glb` | 卡林塔与塔顶观景台 |
 | `sanctuary.py` | `sanctuary.glb` | 圣地草原、树林、帐篷、远山 |
-| `characters.py` | `korin` `goku` `upa` `kami` `.glb` | 四个低模角色 |
+| `characters.py`、`figure.py` | `korin` `goku` `upa` `kami` `.glb` | 四个角色与造型工具 |
 | `nimbus.py` | `nimbus.glb` | 筋斗云 |
 | `materials.py`、`textures.py` | `materials.glb` | 全部材质贴图与叶片图集，numpy 程序化生成 |
 | `sky_clouds.py` | `puff_a.webp` `puff_b.webp` `sea.webp` | 体积云光照面片与云海高度、阴影 |

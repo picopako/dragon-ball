@@ -85,7 +85,8 @@ export class Post {
           col = mix(col, col * vec3(0.30, 0.22, 0.20), ink * 0.72);
           #endif
           #ifdef BLOOM
-          vec3 soft = glow(0.5) * 0.45 + glow(2.0) * 0.33 + glow(3.5) * 0.22;
+          // 近层取四点；远层本身已足够模糊，各取一点（双眼 740 万像素，每次采样都算钱）
+          vec3 soft = glow(0.8) * 0.45 + textureLod(uGlow, vUv, 2.4).rgb * 0.33 + textureLod(uGlow, vUv, 3.8).rgb * 0.22;
           col += max(soft - 0.85, 0.0) * 0.28 + soft * 0.035;
           #endif
           vec2 q = vec2(fract(vUv.x * uEyes), vUv.y) - 0.5;
