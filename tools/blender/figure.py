@@ -81,13 +81,17 @@ def tree_of(*parts):
     return BVHTree.FromPolygons(verts, faces)
 
 
-def skull(b, center, r, color, shape, seg=40, rows=28):
-    """头部：对单位球逐点变形。shape(x, y, z) 收单位方向，返回以 r 为单位的位置。"""
+def skull(b, center, r, color, shape, seg=40, rows=28, lats=None, lons=None):
+    """头部：对单位球逐点变形。shape(x, y, z) 收单位方向，返回以 r 为单位的位置。
+
+    lats / lons：自定经纬线的弧度，用来在五官和皱纹处加密网格（-90° 经线为正面）。
+    """
     verts, faces = [], []
-    for j in range(rows + 1):
-        t = -PI / 2 + PI * j / rows
-        for i in range(seg):
-            a = TAU * i / seg
+    lats = lats or [-PI / 2 + PI * j / rows for j in range(rows + 1)]
+    lons = lons or [TAU * i / seg for i in range(seg)]
+    rows, seg = len(lats) - 1, len(lons)
+    for t in lats:
+        for a in lons:
             x, y, z = math.cos(t) * math.cos(a), math.cos(t) * math.sin(a), math.sin(t)
             verts.append(Vector(center) + Vector(shape(x, y, z)) * r)
     for j in range(rows):

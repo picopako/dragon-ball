@@ -315,14 +315,63 @@ def wood(n=512):
     """1 米一张：四块竖木板。"""
     rng = np.random.default_rng(17)
     x, y = grid(n)
-    grain = warp(np.repeat(noise(n, 128, rng)[:1] * .5 + noise(n, 48, rng)[:1] * .5, n, 0), (fbm(n, 3, 4, rng) - .5) * 60, 0)
+    # 三种尺度：细纤维、年轮条纹、宽色带，都沿板长方向拉伸，再由低频场推弯
+    grain = warp(np.repeat(noise(n, 200, rng)[:1] * .25 + noise(n, 96, rng)[:1] * .40 + noise(n, 28, rng)[:1] * .35, n, 0), (fbm(n, 3, 4, rng) - .5) * 60, 0)
     plank = (x * 4) % 1
     edge = np.minimum(plank, 1 - plank)
     tone = rng.random(4)[(x * 4).astype(int)]
-    col = mix(rgb('#a9825a'), rgb('#f0d0a0'), np.clip(grain * .8 + tone * .3, 0, 1))
+    col = mix(rgb('#94683f'), rgb('#f4d6a8'), np.clip((grain - .5) * 1.7 + .45 + (tone - .5) * .3, 0, 1))
     seam = 1 - step(.01, .035, edge)
     col = mix(col, rgb('#4b321d'), seam * .9)
     return col, normal_map(step(.0, .07, edge) * 4 + grain * 1.5, .6), np.clip(.55 + .3 * grain, 0, 1)
+
+
+def porcelain(n=1024):
+    """青花釉面，圆周方向循环。v 0–.88 自足底到口沿：回纹线、莲瓣、缠枝花、深色肩带、口沿线；v > .9 为空白釉。"""
+    rng = np.random.default_rng(23)
+    x, y = grid(n)
+    t = y / .88
+    soft = lambda d, w: 1 - step(w * .6, w * 1.4, np.abs(d))
+    ink = np.zeros((n, n))
+    for z, w in ((.030, .006), (.050, .0025), (.262, .003), (.276, .0055), (.742, .0055), (.757, .0025), (.905, .004), (.985, .012)):
+        ink = np.maximum(ink, soft(t - z, w))
+    u = (x * 10) % 1 * 2 - 1                       # 十片莲瓣，双勾线 + 瓣心
+    petal = .065 + .175 * (1 - np.abs(u) ** 2.4)
+    inside = (t > .06) & (t < .25)
+    ink = np.maximum(ink, soft(t - petal, .005) * inside)
+    ink = np.maximum(ink, soft(t - petal + .030, .0022) * inside * (t > .075))
+    ink = np.maximum(ink, .75 * (1 - step(.75, 1, ((u / .34) ** 2 + ((t - .125) / .042) ** 2))))
+    vine = .51 + .085 * np.sin(TAU * 2 * x)        # 缠枝：一条主藤，波峰波谷各一朵花，藤侧小叶
+    mid = (t > .29) & (t < .73)
+    ink = np.maximum(ink, soft(t - vine, .0055) * mid)
+    ratio = 1.15                                   # 贴图一周对应的弧长与高度之比，花才是圆的
+    for k in range(4):
+        cx, cz = (k * .5 + .25) / 2, .51 + (-.075 if k % 2 == 0 else .075)
+        dx, dz = ((x - cx + .5) % 1 - .5) * ratio, t - cz
+        d, a = np.hypot(dx, dz), np.arctan2(dz, dx)
+        edge = .088 * (.80 + .22 * np.sqrt(np.abs(np.cos(3.5 * a))))
+        ink = np.where(d < edge * 1.18, 0, ink)
+        ink = np.maximum(ink, soft(d - edge, .0045))
+        ink = np.maximum(ink, .62 * (1 - step(.80, .92, d / edge)) * step(.032, .040, d))
+        ink = np.maximum(ink, 1 - step(.017, .022, d))
+    for k in range(16):
+        cx = (k + .5) / 16
+        side = 1 if k % 2 else -1
+        base = .51 + .085 * np.sin(TAU * 2 * cx)
+        dx, dz = ((x - cx + .5) % 1 - .5) * ratio, t - base - side * .040
+        p, q = dx * .55 + dz * side * .83, -dx * .83 + dz * side * .55
+        ink = np.maximum(ink, .85 * (1 - step(.7, 1, (p / .034) ** 2 + (q / (.0125 * np.clip(1.2 - p / .05, .3, 2))) ** 2)))
+    band = step(.772, .778, t) * (1 - step(.884, .890, t))      # 肩部深色带，留白如意头
+    v = (x * 12) % 1 * 2 - 1
+    ruyi = 1 - step(.78, .98, (v / .55) ** 2 + ((t - .828) / .030) ** 2)
+    ink = np.maximum(ink * (1 - band), band * (1 - ruyi) * 1.1)
+    ink = np.maximum(ink, band * .9 * (1 - step(.7, 1, (v / .2) ** 2 + ((t - .828) / .012) ** 2)))
+    ink = np.clip(ink * (.86 + .22 * fbm(n, 24, 3, rng)), 0, 1) * (y < .885)      # 发色浓淡不匀
+    glaze = mix(rgb('#f1f3ec'), rgb('#dfe8e6'), fbm(n, 5, 4, rng) * .6)
+    blank = step(.89, .90, y)[..., None] if step(.89, .90, y).ndim == 2 else step(.89, .90, y)
+    col = mix(glaze, rgb('#1d4691'), ink)
+    col = col * (1 - blank) + (.94 + .06 * fbm(n, 9, 3, rng))[..., None] * blank
+    return col, normal_map(fbm(n, 6, 3, rng) * 2 + ink * .25, .25), .22 + .08 * fbm(n, 12, 3, rng)
 
 
 def rock(n=512):
@@ -484,7 +533,7 @@ def leaf_atlas(n=1024):
 
 
 SURFACES = {'tile': tile, 'stone': stone, 'plaster': plaster, 'roof': roof, 'gold': gold, 'relief': relief,
-            'wood': wood, 'rock': rock, 'grass': grass}
+            'porcelain': porcelain, 'wood': wood, 'rock': rock, 'grass': grass}
 
 if __name__ == '__main__':          # 预览：python tools/blender/textures.py 输出目录
     import sys

@@ -94,6 +94,20 @@ export class Materials {
         ...(surface ? { map: t!.map, normalMap: t!.normalMap, roughnessMap: t!.roughnessMap, metalnessMap: t!.metalnessMap } : { roughness: 0.4, metalness: 0.75 }),
       });
     }
+    if (s.name === 'porcelain') {                  // 釉面：低粗糙度，高光来自天光环境贴图
+      if (!surface) return new MeshLambertMaterial({ vertexColors: true, map: t!.map });
+      const m = this.tier.ibl ? new MeshStandardMaterial({ vertexColors: true, map: t!.map, roughness: 0.25, envMap: this.environment, envMapIntensity: 1.0 })
+        : new MeshLambertMaterial({ vertexColors: true, map: t!.map });
+      // 殿内没有直射光，补一个来自头顶吊灯方向的高光点，釉面才亮
+      m.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+          vec3 lampHalf = normalize(normalize(vViewPosition) + normalize((viewMatrix * vec4(-0.45, 0.85, 0.35, 0.0)).xyz));
+          float glint = max(dot(normal, lampHalf), 0.0);
+          outgoingLight += vec3(1.0, 0.95, 0.84) * (pow(glint, 420.0) * 0.9 + pow(glint, 46.0) * 0.14);
+          #include <opaque_fragment>`);
+      };
+      return m;
+    }
     if (!t) return surface === 2 ? new MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }) : new MeshLambertMaterial({ vertexColors: true });
     if (surface === 2) return new MeshStandardMaterial({ vertexColors: true, map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap });
     if (surface === 1) return new MeshLambertMaterial({ vertexColors: true, map: t.map, normalMap: t.normalMap });
@@ -191,7 +205,7 @@ export function buildStage(source: Group, position: Vector3, materials: Material
       const field = new InstanceField(name, geometry, material, meshes.map((m) => m.matrixWorld.clone()), low?.geometry);
       for (const mesh of [field.near, field.far]) {
         if (!mesh) continue;
-        mesh.castShadow = lit && mesh === field.near;
+        mesh.castShadow = lit && mesh === field.near && !name.startsWith('annexware'); // 殿内陈设本就在穹顶阴影里
         mesh.receiveShadow = lit;
         root.add(mesh);
       }

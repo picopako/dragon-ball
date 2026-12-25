@@ -7,6 +7,7 @@ import math
 import bpy  # noqa: F401
 from mathutils import Matrix
 
+import wares
 from common import PI, TAU, Builder, anchor, drop, export, link_copy, lod, reset
 
 DECK = 300.0
@@ -134,27 +135,28 @@ def deck(b, c):
 
     # 室内陈设：超神水坛、仙豆罐、蒲团、矮桌
     m = Matrix.Translation((0, 0, 0))
-    b.lathe('white', [(1.9, 0), (1.9, .25), (1.4, .25), (1.4, .5), (.5, .7), (.4, 1.1), (.7, 1.3), (0, 1.3)], 24, local=m)
-    b.lathe('blue', [(.3, 1.3), (.62, 1.6), (.66, 1.95), (.36, 2.25), (.42, 2.4), (.3, 2.4), (.28, 2.2), (0, 2.2)], 24, local=m)
-    b.lathe('gold', [(.64, 1.72), (.68, 1.75), (.68, 1.85), (.65, 1.88)], 24, local=m)
+    b.lathe('white', [(1.9, 0), (1.9, .25), (1.4, .25), (1.4, .5), (.5, .7), (.4, 1.1), (.7, 1.3), (0, 1.3)], 48, local=m)
+    b.near = 24                                      # 以下都能凑近看
+    wares.great_jar(b, Matrix.Translation((0, 0, 1.3)), 1, .80)
     c.lathe('COL', [(2, 0), (1.4, .5), (.8, 1.3), (.6, 2.4), (0, 2.4)], 12)
     for k, (x, y, s) in enumerate(((-7.6, 3.2, 1), (-6.7, 4.6, .8), (-8, 1.6, .7))):
         m = Matrix.Translation((x, y, 0)) @ Matrix.Scale(s, 4)
-        b.lathe('terracotta' if k % 2 else 'sand', [(.5, 0), (.9, .6), (.85, 1.2), (.5, 1.6), (.6, 1.75), (.45, 1.75),
-                                                    (.4, 1.5), (0, 1.5)], 18, local=m)
+        wares.turned(b, [(.46, 0), (.48, .05), (.52, .10), (.74, .38), (.89, .74), (.88, 1.08), (.70, 1.40), (.52, 1.56), (.49, 1.64), (.60, 1.74)], .05, 48,
+                     wares.ZHE if k % 2 else wares.MI, m, 0, 4, .06)
         c.cyl('COL', .8 * s, .8 * s, 0, 1.7 * s, 8, x, y)
     for x, y in ((6, 4.6), (7.6, 3)):
-        b.lathe('red', [(.7, 0), (.8, .1), (.7, .22), (0, .25)], 20, local=Matrix.Translation((x, y, 0)))
+        b.lathe('red', [(.7, 0), (.8, .1), (.7, .22), (0, .25)], 32, local=Matrix.Translation((x, y, 0)))
     b.box('wood', 6, 3, .35, 1.3, .9, .1, .75)
     for dx, dy in ((.4, .3), (-.4, .3), (.4, -.3), (-.4, -.3)):
         b.box('wood', 6 + dx, 3 + dy, 0, .1, .1, .36)
     for i in range(7):
-        b.ball('paint', (6 + .14 * math.cos(i * 2.4) * (i % 3), 3 + .1 * math.sin(i * 2.4), .5), .055, 8, 6, color='#6f9a3c')
+        b.ball('paint', (6 + .14 * math.cos(i * 2.4) * (i % 3), 3 + .1 * math.sin(i * 2.4), .5), .055, 24, 12, color='#6f9a3c')
     for i in range(4):
         a = TAU * i / 4
         x, y = 7 * math.cos(a), 7 * math.sin(a)
         b.tube('gold', [(x, y, 9), (x, y, 4.9)], .03, 5)
-        b.ball('lamp', (x, y, 4.6), .32, 12, 8)
+        b.ball('lamp', (x, y, 4.6), .32, 28, 16)
+    b.near = 0
     b.at()
     c.at()
     anchor('korin', 1.5, -5.4, DECK, 0)

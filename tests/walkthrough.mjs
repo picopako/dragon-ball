@@ -123,6 +123,14 @@ try {
   at = await run(() => window.__t.at());
   check('走进东配殿', d < 1.5 && Math.abs(at[1] - 601.65) < 0.12, `${at}`);
   await shot('11-annex');
+  // 近景精度：走到青花大罐 1 m 处，同框要看得到货架的倒角与木纹
+  await run(() => {
+    window.__t.walkTo(31.6, -22.5, 6, 0.3);
+    Object.assign(window.__game.game.walker, { yaw: -2.27, pitch: -0.2 });
+    window.__t.step(0.1);
+  });
+  await shot('22-annex-closeup');
+  await run(() => window.__t.walkTo(30, -19, 6, 0.6));
   await run(() => { window.__t.walkTo(22.5, -12.6, 10); window.__t.walkTo(23, -3, 10); window.__t.walkTo(14, 3, 10); window.__t.walkTo(14, 9, 10); });
   await run(() => { window.__game.game.walker.yaw = -Math.PI / 2; window.__t.step(0.1); });
   await shot('12-chamber-outside');
@@ -215,6 +223,13 @@ try {
     input.trigger('interact'); window.__t.step(1);
   });
   check('与卡林仙人对话', await run(() => window.__game.hud.isDone('korin') && document.querySelector('.talk b').textContent === '卡林仙人'));
+  await run(() => window.__t.step(1.2));
+  check('对话时能看到卡林仙人的脸', await run(() => {
+    const { world, engine } = window.__game, k = world.korin, p = k.root.position.clone();
+    p.y += k.height * 0.8;
+    p.project(engine.camera);
+    return Math.abs(p.x) < 0.5 && Math.abs(p.y) < 0.6 && p.z < 1;
+  }));
   await shot('21-korin-talk');
   check('六个目标全部完成', await run(() => document.querySelectorAll('.goals li.done').length === 6));
   // 塔底
@@ -223,7 +238,7 @@ try {
     game.input.trigger('nimbus'); window.__t.step(2);
     game.nimbus.position.set(-4, 5, 52); game.nimbus.yaw = 0; game.nimbus.pitch = 0.3; window.__t.step(1);
   });
-  await shot('22-sanctuary');
+  await shot('24-sanctuary');
 
   // 坠落救援
   await run(() => {

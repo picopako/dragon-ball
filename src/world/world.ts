@@ -59,9 +59,9 @@ export class World {
     for (const m of [models.korin, models.upa, models.kami]) materials.dress(m);
 
     const a = this.anchors;
-    this.korin = new Actor(models.korin, 1.45).place(a.korin.position, a.korin.heading, 1.25);
+    this.korin = new Actor(models.korin, 3.0).place(a.korin.position, a.korin.heading);
     this.upa = new Actor(models.upa, 1.5, 2).place(a.upa.position, a.upa.heading);
-    this.kami = new Actor(models.kami, 2.05, 4).place(a.kami.position, a.kami.heading);
+    this.kami = new Actor(models.kami, 2.2, 4).place(a.kami.position, a.kami.heading);
 
     this.outdoors.add(lookout.root, lookout.far!, tower.root, sanctuary.root, this.clouds.group, this.pole(),
       this.korin.root, this.upa.root, this.kami.root);

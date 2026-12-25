@@ -6,9 +6,10 @@ import math
 import random
 
 import bpy  # noqa: F401  独立 bpy 模块需先导入它，mathutils 才可用
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 import foliage
+import wares
 from common import (PI, TAU, Builder, anchor, belvedere, drop, export, link_copy, lod, material,
                     reset, spire, srgb)
 
@@ -163,11 +164,12 @@ def rotunda(b, c, r, h, door_w, door_h, dome_mat, windows=6, thick=.6, ribs=12, 
     for a in wins:
         u = (-math.sin(a), math.cos(a))
         w, z0, z1 = r * .08, h * .35, h * .62 + r * .08
-        for rr, face in ((r - thick * .45, (0, 1, 2, 3)), (r - thick * .55, (3, 2, 1, 0))):   # 内外各一面
+        # 玻璃靠外侧，室内看得到 0.4 m 深的窗洞侧壁与窗台；内面是透进来的天光色
+        for rr, face, mat in ((r - thick * .18, (0, 1, 2, 3), 'glass'), (r - thick * .22, (3, 2, 1, 0), 'pane')):
             cx, cy = rr * math.cos(a), rr * math.sin(a)
             q = [(cx - u[0] * w, cy - u[1] * w, z0), (cx + u[0] * w, cy + u[1] * w, z0),
                  (cx + u[0] * w, cy + u[1] * w, z1), (cx - u[0] * w, cy - u[1] * w, z1)]
-            b.add('glass', q, [face])
+            b.add(mat, q, [face])
         b.box('gold', (r + .08) * math.cos(a), (r + .08) * math.sin(a), h * .36 - .25, .5, w * 2.5, .2, a)
     # 墙裙与檐口（墙裙避开门洞）
     gap = (door_w + .35) / r
@@ -335,29 +337,64 @@ def drape(b, r, a, z_top, length, width, mat='red'):
         b.add(m, v, [q[::-1] for q in f])
 
 
+RACKS = (math.radians(36), math.radians(144))      # 配殿经卷架的方位，避开 9°/63°/117°/171° 的窗
+
+
+def annex_ware(detail):
+    """配殿室内的近景陈设：石块贴面、墙裙、窗套与窗棂、经卷架、青花大罐。detail<1 时生成 LOD1。"""
+    b = Builder('annexware' if detail >= 1 else 'LOD1_annexware')
+    b.near = 24 if detail >= 1 else 0
+    full = detail >= 1
+    r, z0 = 5.9, .45
+    wins = [math.radians(d) for d in (-45, 9, 63, 117, 171, 225)]
+    hw, sill, spring = 6.5 * .075 / 6.5 + .012, 5.4 * .36, 5.4 * .62        # 窗洞半宽（弧度）、窗台、起拱
+    top = spring + .52
+    levels = [z0 + .72 + (sill - z0 - .72) * k / 2 for k in range(2)] + [sill + (top - sill) * k / 5 for k in range(5)] + [top + (5.04 - top) * k / 3 for k in range(4)]
+    wares.blockwork(b, r, levels, [(FRONT, 1.52 / 6.5, 0, 3.88)] + [(a, hw, sill, top) for a in wins], detail)
+    gap = 1.62 / 6.5
+    arc = (FRONT + gap, FRONT + TAU - gap)
+    n = 96 if full else 48
+    # 墙裙：踢脚深线、裙板、圆线脚压顶；墙顶一圈叠涩线脚与深色接缝。内壁剖面自上而下，法线朝里
+    b.lathe('sand', [(r, 1.17), (r - .07, 1.17), (r - .085, 1.155), (r - .09, 1.13), (r - .085, 1.105), (r - .05, 1.09), (r - .05, .62), (r - .075, .60), (r - .08, .59), (r - .08, .485)], n, *arc)
+    b.lathe('soil', [(r - .055, .485), (r - .055, .45)], n, *arc)
+    b.lathe('white', [(r, 5.36), (r - .24, 5.36), (r - .25, 5.34), (r - .25, 5.26), (r - .20, 5.22), (r - .14, 5.18), (r - .12, 5.12), (r - .06, 5.08), (r - .05, 5.05), (r, 5.04)], n)
+    b.lathe('soil', [(r - .10, 5.385), (r - .235, 5.36)], n)
+    for a in wins:
+        m = Matrix.Rotation(a - PI / 2, 4, 'Z') @ Matrix.Translation((0, r, 0))     # 局部 -Y 朝室内
+        w = .50
+        wares.plank(b, m @ Matrix.Translation((0, .10, sill - .035)), 1.26, .44, .07, '#efe6d8', .010, mat='white', end=.94)
+        k = 14 if full else 7
+        path = [(-w - .07, sill)] + [(-(w + .07) * math.cos(PI * q / k), spring + (w + .07) * math.sin(PI * q / k)) for q in range(k + 1)] + [(w + .07, sill)]
+        b.tube('white', [m @ Vector((x, -.035, z)) for x, z in path], .055, 10 if full else 5)
+        rr, wide, arch = r - .03, hw * r, []         # 拱肩：窗拱上方两角补成平整石面
+        for q in range(2 * k + 1):
+            x = -wide + 2 * wide * q / (2 * k)
+            u = a - x / r
+            z = min(top, spring + math.sqrt(max(0, .5 ** 2 - x * x)))
+            arch += [(rr * math.cos(u), rr * math.sin(u), z), (rr * math.cos(u), rr * math.sin(u), top)]
+        b.add('wall', arch, [(2 * q, 2 * q + 2, 2 * q + 3, 2 * q + 1) for q in range(2 * k)], '#efe6d8')
+        for x in (-.17, .17):                     # 窗棂
+            wares.plank(b, m @ Matrix.Translation((x, .40, (sill + spring + .45) / 2)) @ Matrix.Rotation(-PI / 2, 4, 'Y'), spring - sill + .43, .036, .036, wares.WOOD_DARK, .005)
+        for q in (.28, .56, .84):
+            wares.plank(b, m @ Matrix.Translation((0, .40, sill + (spring - sill) * q)), .98, .034, .034, wares.WOOD_DARK, .005, 1)
+    for k, a in enumerate(RACKS):
+        wares.rack(b, Matrix.Rotation(a - PI / 2, 4, 'Z') @ Matrix.Translation((0, 5.5, z0)), detail, 3 + k)
+    wares.great_jar(b, Matrix.Translation((0, 4.4, z0)), detail)
+    return b.build(ao=.5 if full else 0)
+
+
 def annexes(c):
-    """两侧配殿共用一套网格。"""
+    """两侧配殿共用一套网格。室内陈设单独成组（annexware），按距离换 LOD1、远处剔除。"""
     b = Builder('annex')
     dummy = Builder('annex_col')
     rotunda(b, dummy, 6.5, 5.4, 1.4, 2.5, 'dome', windows=6, ribs=0, rise=.42, inner=.34)
     belvedere(b, 4.3, 7, 4.4, 10, ribs=8, tip=1, lucarnes=4)
     b.lathe('white', [(8.4, -.0), (8.4, .3), (7.9, .3), (7.9, .45), (0, .45)], 48)
     b.lathe('tile', [(5.8, .46), (0, .46)], 48)
-    # 室内陈设：经卷架、水缸、吊灯
-    for a in (PI * .28, PI * .72):
-        x, y = 4.9 * math.cos(a), 4.9 * math.sin(a)
-        for k in range(4):
-            b.box('wood', x, y, .45 + k * .7, .5, 2, .08, a)
-            for s in range(5):
-                if k < 3:
-                    t = (s - 2) * .36
-                    b.ball(['red', 'gold', 'blue'][(s + k) % 3], (x - math.sin(a) * t, y + math.cos(a) * t, .64 + k * .7),
-                           (.3, .11, .11), 5, 4, (0, 0, a))
-    b.lathe('blue', [(.4, .45), (.75, .9), (.8, 1.3), (.5, 1.75), (.6, 1.85), (.45, 1.85), (.42, 1.6), (0, 1.6)], 20,
-            local=Matrix.Translation((0, 4.4, 0)))
     b.tube('gold', [(0, 0, 7.2), (0, 0, 5.2)], .035, 5)
-    b.ball('lamp', (0, 0, 4.95), .36, 14, 10)
-    proto = b.build(ao=1.4)
+    b.ball('lamp', (0, 0, 4.95), .36, 32, 18)
+    proto = b.build(ao=1.4) + annex_ware(1.0)
+    annex_ware(.5)
     for i, (x, y) in enumerate(ANNEX):
         anchor(f'annex_{i}', x, y, Z_MAIN + 4)
         rot = math.atan2(y + 6, x) - PI / 2      # 正门朝向广场中前部
@@ -366,8 +403,8 @@ def annexes(c):
         c.lathe('COL', [(8.9, 0), (7.9, .45), (0, .45)], 24)
         c.round_wall('COL', 6.5, 5.9, 0, 5.4, [(FRONT, 1.4, 0, 2.5)], step=1.8)
         c.lathe('COL', [(7.2, 5.4), (4.8, 7.4), (4.8, 12), (0, 16)], 12)
-        for a in (PI * .28, PI * .72):
-            c.box('COL', 4.9 * math.cos(a), 4.9 * math.sin(a), .4, .7, 2.1, 2.4, a)
+        for a in RACKS:
+            c.box('COL', 5.5 * math.cos(a), 5.5 * math.sin(a), .4, .5, 2.2, 2.4, a)
         c.cyl('COL', .8, .8, .4, 1.8, 8, 0, 4.4)
     c.at()
     drop(proto)

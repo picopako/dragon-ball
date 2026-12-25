@@ -384,12 +384,15 @@ export class Game {
     const near = this.nearest();
     if (this.talking && near !== this.talking.id) this.endTalk();
     if (near && this.input.take('interact')) {
-      if (!this.talking) this.talking = { id: near, index: 0 };
-      else if (++this.talking.index >= DIALOGUE[near].length) this.endTalk();
+      if (!this.talking) {
+        this.talking = { id: near, index: 0 };
+        this.aim = 1;
+      } else if (++this.talking.index >= DIALOGUE[near].length) this.endTalk();
       if (near !== 'upa') this.hud.complete(near);
     }
     this.hud.prompt(near && !this.talking ? `和${NPC_NAMES[near]}打招呼` : null);
 
+    this.lookAtSpeaker(dt);
     if (this.talking) {
       const { id, index } = this.talking;
       const last = index === DIALOGUE[id].length - 1;
@@ -406,6 +409,22 @@ export class Game {
     else this.hud.bubble(null);
     line ??= bubble;
     this.speak(line?.[0] ?? null, line?.[1]);
+  }
+
+  /** 开口的头一秒把视线缓缓抬到对方脸上（卡林仙人 2.7 m 高，平视只看得到胸口）；玩家自己转头就放手，头显里从不代转。 */
+  private aim = 0;
+
+  private lookAtSpeaker(dt: number) {
+    const { input, walker } = this;
+    if (input.lookX || input.lookY) this.aim = 0;
+    if (this.aim <= 0 || !this.talking || this.mode !== 'walk' || this.immersive) return;
+    this.aim -= dt;
+    const actor = this.actor(this.talking.id);
+    const d = actor.headPosition(new Vector3()).sub(walker.eye(new Vector3()));
+    d.y -= actor.height * 0.24;
+    const k = damp(6, dt);
+    walker.yaw += wrapAngle(Math.atan2(-d.x, -d.z) - walker.yaw) * k;
+    walker.pitch += (clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)), -0.6, 0.7) - walker.pitch) * k;
   }
 
   private endTalk() {

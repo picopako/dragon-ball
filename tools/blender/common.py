@@ -57,6 +57,7 @@ PALETTE = {
     'relief': ('#ffffff', .9, 0, {}),
     'rock': ('#ffffff', .9, 0, {}),
     'glass': ('#2c4460', .15, .1, {}),
+    'pane': ('#9cc9e4', .5, 0, {}),        # 从室内看到的窗玻璃
     'dark': ('#3a2d28', .8, 0, {}),
     'wood': ('#c9925a', .8, 0, {}),
     'red': ('#c23b2c', .75, 0, {}),
@@ -72,18 +73,21 @@ PALETTE = {
     'crystal': ('#e4f3ff', .05, 0, {'alpha': .2}),
     'toon': ('#ffffff', .85, 0, {}),        # 角色专用：赛璐珞明暗 + 描边
     'cloth': ('#ffffff', .9, 0, {'double': True}),
+    'porcelain': ('#ffffff', .25, 0, {}),   # 釉面器皿：青花纹样 + 顶点色
 }
 
 # 性能约定：同类颜色并入同一张贴图的材质（颜色写进顶点色）。运行时的场景材质为
 # matte / plaster / tile / stone / relief / roof / gold / wood / rock / grass / leaf / glow / crystal / cloud
-TARGET = {k: 'matte' for k in ('teal', 'foam', 'glass', 'dark', 'red', 'blue', 'soil', 'water', 'paint', 'cloth')}
+TARGET = {k: 'matte' for k in ('teal', 'foam', 'glass', 'pane', 'dark', 'red', 'blue', 'soil', 'water', 'paint', 'cloth')}
 TARGET.update({k: 'plaster' for k in ('wall', 'white', 'sand', 'trim', 'blush', 'terracotta')})
+TARGET['glaze'] = 'porcelain'
+PALETTE['glaze'] = ('#ffffff', .25, 0, {})
 TARGET.update(dome='roof', cobalt='roof', ground='grass', lamp='glow', portal='glow')
 for _name in ('matte', 'plaster', 'roof'):
     PALETTE[_name] = ('#ffffff', .8, 0, {})
 PALETTE['glow'] = ('#ffffff', .5, 0, {})
 UNTINTED = ('crystal',)                          # 其余材质导出时都必须带 COLOR_0（颜色与环境光遮蔽）
-SIZE = {'tile': 4.0, 'stone': 6.0, 'plaster': 4.0, 'roof': 2.0, 'relief': 4.0, 'wood': 1.0, 'rock': 9.0, 'grass': 6.0, 'gold': 1.0}
+SIZE = {'tile': 4.0, 'stone': 6.0, 'plaster': 4.0, 'roof': 2.0, 'relief': 4.0, 'wood': 1.0, 'rock': 9.0, 'grass': 6.0, 'gold': 1.0, 'porcelain': 1.0}
 
 
 def precise_positions():
@@ -191,6 +195,11 @@ class Builder:
         self.name = name
         self.parts = {}
         self.m = Matrix.Identity(4)
+        self.near = 0                            # 近景物件设为 24：圆周段数低于它就中断构建
+
+    def check(self, seg, r):
+        if seg < self.near and r > .02:
+            raise ValueError(f'{self.name}: 近景圆周只有 {seg} 段（半径 {r:.2f} m），至少要 {self.near} 段')
 
     def at(self, x=0, y=0, z=0, rot=0, scale=1):
         """设置后续几何的局部坐标系（绝对，不累积）。"""
@@ -219,6 +228,8 @@ class Builder:
         立面的 UV 沿圆周和弧长展开（平面仍用平铺投影）。band=n 时整个剖面高度对应 n 条卷草饰带。
         """
         full = abs(a1 - a0 - TAU) < 1e-6
+        if full and mat != 'COL':
+            self.check(seg, max(r for r, _ in profile))
         cols = seg if full else seg + 1
         verts, idx = [], []
         for r, z in profile:
