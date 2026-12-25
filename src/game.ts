@@ -362,7 +362,22 @@ export class Game {
     return best;
   }
 
+  /** 正在开口的角色与已说了多久；说话时长按字数估算，说完闭嘴。 */
+  private dt = 0;
+  private speaking: NpcId | null = null;
+  private spoken = '';
+  private spokenFor = 0;
+
+  private speak(id: NpcId | null, text = '') {
+    this.spokenFor = id === this.speaking && text === this.spoken ? this.spokenFor + this.dt : 0;
+    this.speaking = id;
+    this.spoken = text;
+    for (const who of ['korin', 'upa', 'kami'] as const) this.actor(who).talking = who === id && this.spokenFor < 0.4 + text.length * 0.13;
+  }
+
   private updateTalk(dt: number) {
+    this.dt = dt;
+    let line: [NpcId, string] | null = null;
     const near = this.nearest();
     if (this.talking && near !== this.talking.id) this.endTalk();
     if (near && this.input.take('interact')) {
@@ -376,14 +391,18 @@ export class Game {
       const { id, index } = this.talking;
       const last = index === DIALOGUE[id].length - 1;
       this.hud.talk(NPC_NAMES[id], DIALOGUE[id][index], TOUCH ? '' : last ? 'E 结束' : 'E 继续');
+      line = [id, DIALOGUE[id][index]];
       if (TOUCH) this.hud.prompt(last ? '结束' : '继续');
     }
     // 头顶气泡：升空途中的招呼，以及靠近时的问候
     this.hail = Math.max(0, this.hail - dt);
-    if (this.hail > 0) this.showBubble('korin', KORIN_HAIL);
-    else if (this.mode === 'ascent' && this.ascent.progress < 0.05) this.showBubble('upa', DIALOGUE.upa[0]);
-    else if (near && !this.talking) this.showBubble(near, near === 'korin' ? '哟！' : '你好呀！');
+    const bubble: [NpcId, string] | null = this.hail > 0 ? ['korin', KORIN_HAIL]
+      : this.mode === 'ascent' && this.ascent.progress < 0.05 ? ['upa', DIALOGUE.upa[0]]
+        : near && !this.talking ? [near, near === 'korin' ? '哟！' : '你好呀！'] : null;
+    if (bubble) this.showBubble(...bubble);
     else this.hud.bubble(null);
+    line ??= bubble;
+    this.speak(line?.[0] ?? null, line?.[1]);
   }
 
   private endTalk() {

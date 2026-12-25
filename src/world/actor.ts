@@ -22,7 +22,9 @@ export class Actor {
   /** 目标朝向（绕 Y，0 表示面向 +Z）。 */
   heading = 0;
   waving = 0;
-  private readonly parts: Partial<Record<'body' | 'head' | 'eyes' | 'arm' | 'armb' | 'tail' | 'sash', Object3D>> = {};
+  /** 正在说话：嘴部开合。 */
+  talking = false;
+  private readonly parts: Partial<Record<'body' | 'head' | 'eyes' | 'mouth' | 'lips' | 'arm' | 'armb' | 'tail' | 'sash', Object3D>> = {};
   private wave = 0;
   private readonly outlines: Mesh[] = [];
 
@@ -32,13 +34,13 @@ export class Actor {
     model.traverse((o) => {
       if (o instanceof Mesh) meshes.push(o);
       else {
-        const part = /_(body|head|eyes|armb|arm|tail|sash)$/.exec(o.name)?.[1];
+        const part = /_(body|head|eyes|mouth|lips|armb|arm|tail|sash)$/.exec(o.name)?.[1];
         if (part) this.parts[part as keyof typeof this.parts] = o;
       }
     });
     for (const mesh of meshes) {
       mesh.castShadow = mesh.receiveShadow = true;
-      if (!outline || mesh.parent === this.parts.eyes) continue;
+      if (!outline || [this.parts.eyes, this.parts.mouth, this.parts.lips].includes(mesh.parent!)) continue;
       const line = new Mesh(mesh.geometry, OUTLINE);
       this.outlines.push(line);
       mesh.add(line);
@@ -67,7 +69,7 @@ export class Actor {
 
   update(dt: number, time: number) {
     const t = time + this.phase;
-    const { body, head, eyes, arm, armb, tail, sash } = this.parts;
+    const { body, head, eyes, mouth, lips, arm, armb, tail, sash } = this.parts;
     const breath = Math.sin(t * 2.1);
     this.root.rotation.y += wrapAngle(this.heading - this.root.rotation.y) * damp(4, dt);
     this.wave += (this.waving - this.wave) * damp(5, dt);
@@ -77,6 +79,10 @@ export class Actor {
     // 每 3.7 秒眨一次眼，历时约 0.16 秒
     const blink = Math.abs(((t % 3.7) - 0.08) / 0.08);
     if (eyes) eyes.scale.y = blink < 1 ? Math.max(0.01, blink) : 1;
+    // 说话时两个不同频率叠加，开合才不机械
+    const speak = this.talking ? Math.abs(Math.sin(t * 9) * 0.65 + Math.sin(t * 14.3) * 0.35) : 0;
+    if (mouth) mouth.scale.y = this.talking ? 0.2 + 0.8 * speak : 1;
+    if (lips) lips.scale.y = Math.max(0.01, speak);
     // 哪只手挥取决于模型（卡林仙人右手拄杖），转向按枢轴所在的一侧取反
     if (arm) arm.rotation.z = -Math.sign(arm.position.x) * (breath * 0.02 + this.wave * (0.12 + Math.sin(t * 7) * 0.28));
     if (armb) armb.rotation.set(breath * 0.03, 0, -breath * 0.025);
