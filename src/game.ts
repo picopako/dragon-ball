@@ -126,7 +126,10 @@ export class Game {
     this.time += dt;
     const { input } = this;
     if (input.take('help')) this.hud.toggleGoals();
-    if (input.take('stats')) this.hud.toggleStats();
+    if (input.take('stats')) {
+      this.hud.toggleStats();
+      this.engine.perf.restart();
+    }
     this.engine.perf.timing = this.hud.showStats;
     // 传送途中冻结操作，避免画面全白时走位
     if (!this.flash?.rising) {
@@ -455,7 +458,7 @@ export class Game {
     if (hud.showStats && now - this.statsAt > 500) {
       this.statsAt = now;
       const { quality, level } = this.engine;
-      hud.stats(this.engine.perf.text(`画质 ${quality.now.label}  降档 ${this.immersive ? this.xr!.level : level}`));
+      hud.stats(this.engine.perf.text(`画质 ${quality.now.label}  降档 ${this.immersive ? `${this.xr!.level}\n${this.xr!.layerText()}` : level}`));
     }
   }
 }

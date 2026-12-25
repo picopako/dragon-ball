@@ -11,6 +11,7 @@
     "test": "node tests/walkthrough.mjs",
     "test:xr": "node tests/xr.mjs",
     "bench": "node tests/bench.mjs",
+    "regress": "node tests/cost.mjs floor",
     "compare": "node tests/compare.mjs"
   },
   "dependencies": {

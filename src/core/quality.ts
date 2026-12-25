@@ -5,7 +5,7 @@ export type TierName = 'high' | 'medium' | 'low';
 
 export interface Tier {
   label: string;
-  /** 头显每眼分辨率，相对系统推荐值。 */
+  /** 头显每眼分辨率，相对系统推荐值。瓶颈在像素填充（像素减半约省三成），所以这是最有效的一根杠杆。 */
   scale: number;
   /** 固定注视点渲染强度 0..1。 */
   foveation: number;
@@ -33,9 +33,9 @@ export interface Tier {
 }
 
 export const TIERS: Record<TierName, Tier> = {
-  low: { label: 'Low', scale: 0.81, foveation: 0.8, msaa: false, dpr: 1, shadow: 0, ibl: false, surface: 0, post: false, samples: 0, bloom: false, ink: false, anisotropy: 2, puffs: 0.3, reach: 0.6 },
-  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, ibl: false, surface: 1, post: false, samples: 0, bloom: false, ink: false, anisotropy: 4, puffs: 0.6, reach: 0.8 },
-  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, ibl: true, surface: 1, post: true, samples: 0, bloom: true, ink: true, anisotropy: 8, puffs: 0.8, reach: 1 },
+  low: { label: 'Low', scale: 0.72, foveation: 0.8, msaa: false, dpr: 1, shadow: 0, ibl: false, surface: 0, post: false, samples: 0, bloom: false, ink: false, anisotropy: 2, puffs: 0.3, reach: 0.6 },
+  medium: { label: 'Medium', scale: 0.8, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, ibl: false, surface: 1, post: false, samples: 0, bloom: false, ink: false, anisotropy: 4, puffs: 0.6, reach: 0.8 },
+  high: { label: 'High', scale: 0.85, foveation: 0.5, msaa: true, dpr: 1.5, shadow: 2048, ibl: true, surface: 1, post: true, samples: 0, bloom: true, ink: true, anisotropy: 8, puffs: 0.8, reach: 1 },
 };
 
 /**

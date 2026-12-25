@@ -57,7 +57,7 @@ export class Immersive {
   private readonly overlay = new Group();
   private readonly mist: Mesh<SphereGeometry, MeshBasicMaterial>;
   private readonly caption = new Slate(1024, 300, 1.15, new Vector3(0, -0.54, -1.55));
-  private readonly stats = new Slate(640, 300, 0.62, new Vector3(-0.42, 0.42, -1.5));
+  private readonly stats = new Slate(640, 392, 0.62, new Vector3(-0.42, 0.42, -1.5));
   private readonly facing = new Quaternion();
   private readonly view: View = { position: new Vector3(), forward: new Vector3(), halfAngle: HALF_ANGLE };
 
@@ -92,6 +92,8 @@ export class Immersive {
       enter: () => {
         scene.add(this.overlay);
         engine.perf.reset();
+        engine.perf.restart();
+        this.samples = null;
         onEnter();
       },
       leave: () => {
@@ -158,7 +160,30 @@ export class Immersive {
     this.stats.show(text, (g) => paintStats(g, text));
   }
 
-  draw = () => this.state.draw();
+  /** 会话图层的采样数，画过一帧后读一次；null 表示还没读到。 */
+  private samples: number | null = null;
+
+  draw = () => {
+    this.state.draw();
+    if (this.samples !== null || !this.active) return;
+    const gl = this.engine.renderer.getContext() as WebGL2RenderingContext;
+    this.samples = gl.getParameter(gl.SAMPLES);
+  };
+
+  /**
+   * 图层实际值。注视点必须直接读图层的 fixedFoveation：three 的 getFoveation() 只会返回请求值，
+   * 浏览器不支持时照样报数。图层属性为 null / undefined 即未生效。
+   */
+  layerText() {
+    const { renderer, quality } = this.engine;
+    const layer = renderer.xr.getBaseLayer() as Partial<XRWebGLLayer & XRProjectionLayer> | null;
+    if (!layer) return '图层 —';
+    const projection = layer.textureWidth !== undefined;
+    const level = layer.fixedFoveation;
+    const direct = renderer.getContext().getExtension('WEBGL_multisampled_render_to_texture');
+    return `${projection ? '投影层' : 'GL层'} ${layer.textureWidth ?? layer.framebufferWidth}x${layer.textureHeight ?? layer.framebufferHeight} AA${this.samples ?? '—'}${projection ? (direct ? ' 片上解析' : ' 显式解析') : ''}`
+      + `\n注视点 实际 ${level === null || level === undefined ? '无（未生效）' : level.toFixed(2)} / 请求 ${quality.now.foveation}`;
+  }
 
   watch(ms: number, busy: boolean) {
     this.state.governor?.sample(ms, busy);
@@ -210,7 +235,7 @@ function paintCaption(g: CanvasRenderingContext2D, { who, line, more }: Caption)
 
 function paintStats(g: CanvasRenderingContext2D, text: string) {
   g.fillStyle = 'rgba(10, 22, 46, 0.82)';
-  g.fillRect(0, 0, 640, 300);
+  g.fillRect(0, 0, 640, 392);
   g.fillStyle = '#fff8e8';
   g.font = '30px ui-monospace, monospace';
   g.textBaseline = 'top';

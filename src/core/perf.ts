@@ -1,4 +1,4 @@
-import type { WebGLRenderer } from 'three';
+import type { WebGLRenderer, WebGLRenderTarget } from 'three';
 import { BUDGET } from './quality';
 
 const SIZE = 180;
@@ -26,6 +26,8 @@ export class Perf {
   private readonly pixel = new Uint8Array(4);
   /** 每帧等 GPU 完成再计时，只用于 benchmark；正常运行会拖慢流水线。 */
   sync = false;
+  /** benchmark 画进离屏目标时从这里回读，否则读画布。 */
+  target: WebGLRenderTarget | null = null;
   private last = 0;
   private begun = 0;
   private logic = 0;
@@ -35,6 +37,30 @@ export class Perf {
   private readonly pending: WebGLQuery[] = [];
   /** 仅在面板或 benchmark 开启时做 GPU 计时。 */
   timing = false;
+
+  /** 整段累计（打开面板或进入头显时清零）：帧间隔直方图，每格 0.5 ms，最后一格收 100 ms 以上。 */
+  private readonly bins = new Uint32Array(201);
+  private total = 0;
+  private hitches = 0;
+
+  /** 重新开始累计。 */
+  restart() {
+    this.bins.fill(0);
+    this.total = this.hitches = 0;
+  }
+
+  private tally(ms: number) {
+    this.bins[Math.min(200, Math.floor(ms * 2))]++;
+    this.total += ms;
+    if (ms > 2.5 * BUDGET.frameMs) this.hitches++; // 连丢两帧以上，肉眼可见的卡顿
+  }
+
+  private get summary() {
+    const n = this.bins.reduce((s, v) => s + v, 0);
+    let left = n * 0.05, i = 200;
+    while (i > 0 && (left -= this.bins[i]) > 0) i--;
+    return n ? `累计 ${(this.total / 1000).toFixed(0)}s  ${(1000 * n / this.total).toFixed(1)} FPS  P95 ${((i + 1) / 2).toFixed(1)}  卡顿 ${this.hitches}` : '累计 —';
+  }
 
   constructor(private readonly renderer: WebGLRenderer) {
     this.gl = renderer.getContext() as WebGL2RenderingContext;
@@ -54,7 +80,10 @@ export class Perf {
   }
 
   begin(now: number) {
-    if (this.last && now > this.last && now - this.last < 1000) this.push(this.frames, now - this.last);
+    if (this.last && now > this.last && now - this.last < 1000) {
+      this.push(this.frames, now - this.last);
+      this.tally(now - this.last);
+    }
     this.last = now;
     this.begun = performance.now();
     this.renderer.info.reset();
@@ -76,7 +105,8 @@ export class Perf {
     this.push(this.triangles, this.renderer.info.render.triangles);
     if (this.sync) {
       const { gl } = this;
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.pixel);
+      if (this.target) this.renderer.readRenderTargetPixels(this.target, 0, 0, 1, 1, this.pixel);
+      else gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.pixel);
       this.push(this.costs, performance.now() - this.begun);
     }
     if (!this.timer) return;
@@ -115,6 +145,7 @@ export class Perf {
     const over = (v: number, max: number) => (v > max ? ' 超' : '');
     return [
       `${r.fps.toFixed(0)} FPS   ${r.ms.toFixed(1)} ms   P95 ${r.p95.toFixed(1)}`,
+      this.summary,
       `CPU ${r.cpu.toFixed(2)} ms（逻辑 ${r.logic.toFixed(2)}）${over(r.cpu, BUDGET.cpuMs)}`,
       `GPU ${r.gpu === null ? '—' : `${r.gpu.toFixed(2)} ms${over(r.gpu, BUDGET.gpuMs)}`}`,
       `draw calls ${r.calls} / ${BUDGET.calls}${over(r.calls, BUDGET.calls)}`,

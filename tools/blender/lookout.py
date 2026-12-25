@@ -96,7 +96,7 @@ def floors(b):
     for i in range(4):
         r = 49 - i * .5
         steps += [(r, .3 * (i + 1)), (r - .5, .3 * (i + 1))]
-    b.lathe('white', steps, 128)
+    b.lathe('white', steps, 96)
     for r0, r1, m in ((47, 45.6, 'white'), (45.6, 9, 'tile'), (9, 8.4, 'sand'), (8.4, 0, 'tile')):
         b.lathe(m, [(r0, Z_MAIN), (r1, Z_MAIN)], 96)
     for x in (-4.6, 4.6):
@@ -123,9 +123,9 @@ def floors(b):
 def balustrade(b, c):
     """外缘栏杆：立柱实例化，扶手为整圈旋转体。"""
     r = 60.6
-    b.lathe('white', [(r + .28, 0), (r + .28, .18), (r - .28, .18), (r - .28, 0)], 128)
+    b.lathe('white', [(r + .28, 0), (r + .28, .18), (r - .28, .18), (r - .28, 0)], 96)
     b.lathe('white', [(r + .22, .92), (r + .28, 1.0), (r + .2, 1.12), (r - .2, 1.12), (r - .28, 1.0),
-                      (r - .22, .92), (r + .22, .92)], 128)
+                      (r - .22, .92), (r + .22, .92)], 96)
     p = Builder('baluster')
     p.lathe('white', [(.09, .18), (.15, .32), (.13, .45), (.06, .62), (.09, .78), (.11, .92)], 8)
     baluster = p.build()
@@ -139,7 +139,7 @@ def balustrade(b, c):
             link_copy(baluster, r * math.cos(a), r * math.sin(a), 0, a)
     q = Builder('railpost')
     q.lathe('white', [(.42, 0), (.42, 1.3), (.5, 1.34), (.5, 1.46), (0, 1.46)], 12)
-    q.ball('gold', (0, 0, 1.74), .32, 12, 8)
+    q.ball('gold', (0, 0, 1.74), .32, 8, 5)
     proto = q.build(into='plaster')
     for i in range(24):
         a = TAU * i / 24
@@ -352,7 +352,7 @@ def annexes(c):
                 if k < 3:
                     t = (s - 2) * .36
                     b.ball(['red', 'gold', 'blue'][(s + k) % 3], (x - math.sin(a) * t, y + math.cos(a) * t, .64 + k * .7),
-                           (.3, .11, .11), 8, 6, (0, 0, a))
+                           (.3, .11, .11), 5, 4, (0, 0, a))
     b.lathe('blue', [(.4, .45), (.75, .9), (.8, 1.3), (.5, 1.75), (.6, 1.85), (.45, 1.85), (.42, 1.6), (0, 1.6)], 20,
             local=Matrix.Translation((0, 4.4, 0)))
     b.tube('gold', [(0, 0, 7.2), (0, 0, 5.2)], .035, 5)

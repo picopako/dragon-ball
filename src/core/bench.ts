@@ -1,4 +1,4 @@
-import { ArrayCamera, Mesh, PerspectiveCamera, Texture, Vector4, type Material } from 'three';
+import { ArrayCamera, Mesh, PerspectiveCamera, SRGBColorSpace, Texture, Vector4, WebGLRenderTarget, type Material } from 'three';
 import type { Game } from '../game';
 import type { World } from '../world/world';
 import type { Engine } from './engine';
@@ -16,10 +16,12 @@ const VIEWS: readonly [name: string, x: number, y: number, z: number, yaw: numbe
   ['主殿前', 0, 603.4, 4, 0, 0.1],
   ['东侧回望', 48, 603, 20, 1.2, 0],
 ];
-const WARM = 30;
-const SAMPLES = 60;
+/** 热身要够长：切机位后 GPU 升频约需几十帧。 */
+const WARM = 60;
+const SAMPLES = 120;
 /** 所有机位轮流测多轮：后台负载只会让某几轮变慢，不会让结果变快。 */
-const PASSES = +(new URLSearchParams(location.search).get('passes') ?? 4);
+const query = new URLSearchParams(location.search);
+const PASSES = +(query.get('passes') ?? 5);
 
 export interface BenchResult {
   view: string;
@@ -30,10 +32,11 @@ export interface BenchResult {
 /**
  * ?bench 基准：依次停在固定机位并左右摆头，运行真实的游戏逻辑与绘制。
  * ?bench&stereo 用左右并排的双相机模拟双眼，draw call 与三角面按双眼合计。
+ * ?eye=1920 再把双眼画进离屏目标（每眼 1920 × 档位 scale，按档位开 4x MSAA），与头显一致：不经过网页画布，也就没有浏览器合成的开销。
  */
 export class Bench {
   /** ?views=0,4,7 只测部分机位，用于快速归因。 */
-  private readonly views = (new URLSearchParams(location.search).get('views')?.split(',').map((i) => VIEWS[+i])) ?? VIEWS;
+  private readonly views = (query.get('views')?.split(',').map((i) => VIEWS[+i])) ?? VIEWS;
   readonly results: BenchResult[] = this.views.map(([view]) => ({ view, passes: [] }));
   done = false;
   private index = 0;
@@ -43,8 +46,17 @@ export class Bench {
   constructor(private readonly engine: Engine, private readonly game: Game, private readonly world: World, stereo: boolean) {
     game.benchmark();
     engine.perf.sync = true;
+    engine.perf.timing = query.has('gpu');
+    engine.scene.visible = !query.has('empty'); // 空场景：量出测量方法本身的固定开销
     this.pair = stereo ? new ArrayCamera([new PerspectiveCamera(), new PerspectiveCamera()]) : null;
     if (stereo) game.wide = true;
+    const eye = Math.round(+(query.get('eye') ?? 0) * engine.quality.now.scale);
+    if (eye) {
+      const target = new WebGLRenderTarget(eye * 2, eye, { samples: +(query.get('aa') ?? (engine.quality.now.msaa ? 4 : 0)), colorSpace: SRGBColorSpace });
+      target.texture.internalFormat = 'RGBA8'; // 与多重采样缓冲同格式，否则解析失败、画面为空
+      // 与 WebXRManager 建的目标同一标记：照常做色调映射与 sRGB 输出
+      engine.perf.target = Object.assign(target, { isXRRenderTarget: true });
+    }
   }
 
   /** 每帧逻辑之前调用：摆放机位。 */
@@ -73,7 +85,8 @@ export class Bench {
   private readonly drawPair = () => {
     const { renderer, camera } = this.engine;
     const pair = this.pair!;
-    const w = renderer.domElement.width / 2, h = renderer.domElement.height;
+    const { target } = this.engine.perf;
+    const w = (target ?? renderer.domElement).width / 2, h = (target ?? renderer.domElement).height;
     pair.cameras.forEach((eye, i) => {
       eye.fov = 100;
       eye.aspect = w / h;
@@ -90,7 +103,9 @@ export class Bench {
     pair.matrixWorldInverse.copy(camera.matrixWorldInverse);
     pair.position.copy(camera.position);
     pair.matrixAutoUpdate = pair.matrixWorldAutoUpdate = false;
+    renderer.setRenderTarget(target);
     this.engine.draw(pair, 2);
+    renderer.setRenderTarget(null);
   };
 
   /** 估算显存中的纹理体积（含 mipmap、阴影贴图与环境贴图）。 */

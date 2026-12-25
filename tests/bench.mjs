@@ -1,46 +1,70 @@
 // 帧率基准：解除刷新率上限，在固定机位运行真实逻辑与绘制，每帧等 GPU 画完再计时，
 // 报告整帧耗时（CPU + GPU 串行，偏保守）、CPU、draw call 与三角面。
-// 每个机位轮测 4 轮，取第二快的一轮判定，另列最慢一轮，用来识别后台负载的干扰。
-// 用法: npm run build && npm run bench
-// 双眼模式为左右并排的模拟（每眼 1920x1920），用来核对预算；头显实际帧率必须在真机测。
+// 每个机位测 5 轮，以各轮 P95 的中位数判定，并列出每轮原始值。偏离该机位中位数超过 40% 的轮次标 ✗ 作废并重测，
+// 重测后有效轮仍不足 3 轮则该机位判为不通过。每个组合开测前后各记录一次占用最高的进程。
+// 用法: npm run build && npm run bench [-- 名称关键字…]
+// 双眼模式把左右眼画进与头显一致的离屏目标（每眼 1920 × 档位 scale，按档位开 4x MSAA），不含网页画布合成。
+// 绝对值受本机负载影响，只作参考：回归看 npm run regress 的倍率，达标以真机为准（docs/PICO_VALIDATION.md）。
+import { execSync } from 'node:child_process';
 import { checker, open } from './browser.mjs';
 
 const BUDGET = { frame: 1000 / 90, cpu: 4, calls: 140, triangles: 900_000, textureMB: 112 };
+const ROUNDS = 5, RETRIES = 4, DRIFT = 0.4, ENOUGH = 3;
 const RUNS = [
+  { name: '空场景 双眼（测量方法自身开销，不判定）', query: 'quality=high&stereo&eye=1920&tweak=post:0&empty', floor: true },
   { name: '网页 High 1920x1080', query: 'quality=high', width: 1920, height: 1080 },
-  { name: '模拟双眼 High 2x1920x1920', query: 'quality=high&stereo', width: 3840, height: 1920 },
-  { name: '模拟双眼 High 头显路径 2x1920x1920', query: 'quality=high&stereo&tweak=post:0', width: 3840, height: 1920 },
-  { name: '模拟双眼 Medium 2x1728x1728', query: 'quality=medium&stereo', width: 3456, height: 1728 },
-  { name: '模拟双眼 Low 2x1555x1555', query: 'quality=low&stereo', width: 3110, height: 1555 },
+  { name: '双眼 High', query: 'quality=high&stereo&eye=1920&tweak=post:0' },
+  { name: '双眼 Medium', query: 'quality=medium&stereo&eye=1920' },
+  { name: '双眼 Low', query: 'quality=low&stereo&eye=1920' },
 ];
+const median = (a) => { const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[n >> 1] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+const load = () => execSync('ps -Ao pid,%cpu,comm -r | head -8', { encoding: 'utf8' }).trim().split('\n').slice(1)
+  .map((l) => { const [, pid, cpu, name] = /^\s*(\d+)\s+([\d.]+)\s+(.*)$/.exec(l); return `${name.split('/').at(-1)}(${pid}) ${cpu}%`; }).join('，');
+
 const { browser, url, close } = await open(['--disable-frame-rate-limit', '--disable-gpu-vsync']);
 const { check, finish } = checker();
 try {
   const only = process.argv.slice(2); // 可只测其中几项，例如 npm run bench -- 双眼 High
   for (const run of RUNS.filter((r) => only.every((k) => r.name.includes(k)))) {
-    const page = await browser.newPage({ viewport: { width: run.width, height: run.height } });
+    console.log(`\n■ ${run.name}\n  测前负载：${load()}`);
+    const page = await browser.newPage({ viewport: { width: run.width ?? 640, height: run.height ?? 360 } });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(`${url}?bench&${run.query}`);
-    await page.waitForFunction(() => window.__bench?.done, null, { timeout: 90000 });
-    const { rows, textures } = await page.evaluate(() => ({
-      rows: window.__bench.results.map(({ view, passes }) => {
-        const sorted = [...passes].sort((a, b) => a.cost - b.cost);
-        // 取较快的第二轮，并保留最慢一轮作对照
-        return { view, ...sorted[1], worst: sorted.at(-1).costP95, calls: Math.max(...passes.map((p) => p.calls)), triangles: Math.max(...passes.map((p) => p.triangles)) };
-      }), textures: window.__bench.textureMB(),
-    }));
-    console.log(`\n${run.name}`);
+    page.on('console', (m) => { if (m.type() === 'error' || /GL_INVALID|THREE\./.test(m.text())) errors.push(m.text()); });
+    const measure = async (passes, views) => {
+      await page.goto(`${url}?bench&${run.query}&passes=${passes}${views ? `&views=${views.join()}` : ''}`);
+      await page.waitForFunction(() => window.__bench?.done, null, { timeout: 180000 });
+      return page.evaluate(() => window.__bench.results);
+    };
+    const rows = (await measure(ROUNDS)).map((r) => ({ ...r }));
+    const textures = await page.evaluate(() => window.__bench.textureMB());
+    const mark = (r) => { const m = median(r.passes.map((p) => p.costP95)); r.bad = r.passes.map((p) => Math.abs(p.costP95 / m - 1) > DRIFT); };
+    rows.forEach(mark);
+    for (let n = 0; n < RETRIES; n++) {
+      const redo = rows.flatMap((r, i) => (r.bad.filter((b) => !b).length < ROUNDS ? [i] : []));
+      if (!redo.length) break;
+      (await measure(1, redo)).forEach((r, k) => { rows[redo[k]].passes.push(...r.passes); mark(rows[redo[k]]); });
+    }
+    console.log(`  测后负载：${load()}`);
+    for (const r of rows) {
+      r.good = r.passes.filter((_, i) => !r.bad[i]);
+      for (const k of ['cost', 'costP95', 'cpu']) r[k] = median(r.good.map((p) => p[k]));
+      for (const k of ['calls', 'triangles']) r[k] = Math.max(...r.passes.map((p) => p[k]));
+    }
     console.table(rows.map((r) => ({
-      机位: r.view, '整帧ms': +r.cost.toFixed(2), 'P95 ms': +r.costP95.toFixed(2), '最慢轮P95': +r.worst.toFixed(2), '折合FPS': Math.round(1000 / r.cost), 逻辑ms: +r.logic.toFixed(2),
-      'CPU ms': +r.cpu.toFixed(2), 'GPU等待ms': +(r.cost - r.cpu).toFixed(2), calls: r.calls, 三角面k: Math.round(r.triangles / 1000),
+      机位: r.view, 'P95中位': +r.costP95.toFixed(2), '均值中位': +r.cost.toFixed(2), 'CPU': +r.cpu.toFixed(2), calls: r.calls, 三角面k: Math.round(r.triangles / 1000),
+      '各轮P95（✗=无效）': r.passes.map((p, i) => p.costP95.toFixed(1) + (r.bad[i] ? '✗' : '')).join(' '),
     })));
     const max = (k) => Math.max(...rows.map((r) => r[k]));
-    check('各机位 P95 帧时间 ≤ 11.1 ms', max('costP95') <= BUDGET.frame, `最差 ${max('costP95').toFixed(2)} ms`);
-    check('CPU ≤ 4 ms', max('cpu') <= BUDGET.cpu, `最差 ${max('cpu').toFixed(2)} ms`);
-    check(`draw call ≤ ${BUDGET.calls}`, max('calls') > 0 && max('calls') <= BUDGET.calls, `最多 ${max('calls')}`);
-    check(`三角面 ≤ ${BUDGET.triangles / 10000} 万`, max('triangles') > 0 && max('triangles') <= BUDGET.triangles, `最多 ${(max('triangles') / 1000).toFixed(0)}k`);
-    check(`纹理显存 ≤ ${BUDGET.textureMB} MB`, textures <= BUDGET.textureMB, `${textures.toFixed(1)} MB`);
+    if (!run.floor) {
+      const thin = rows.filter((r) => r.good.length < ENOUGH).map((r) => r.view);
+      check(`每个机位有效轮 ≥ ${ENOUGH}`, !thin.length, thin.join('、'));
+      check('各机位 P95 帧时间 ≤ 11.1 ms', max('costP95') <= BUDGET.frame, `最差 ${max('costP95').toFixed(2)} ms`);
+      check('CPU ≤ 4 ms', max('cpu') <= BUDGET.cpu, `最差 ${max('cpu').toFixed(2)} ms`);
+      check(`draw call ≤ ${BUDGET.calls}`, max('calls') > 0 && max('calls') <= BUDGET.calls, `最多 ${max('calls')}`);
+      check(`三角面 ≤ ${BUDGET.triangles / 10000} 万`, max('triangles') > 0 && max('triangles') <= BUDGET.triangles, `最多 ${(max('triangles') / 1000).toFixed(0)}k`);
+      check(`纹理显存 ≤ ${BUDGET.textureMB} MB`, textures <= BUDGET.textureMB, `${textures.toFixed(1)} MB`);
+    }
     check('无异常', errors.length === 0, errors.join(' | ').slice(0, 300));
     await page.close();
   }
