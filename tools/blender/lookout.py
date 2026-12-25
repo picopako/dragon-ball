@@ -9,7 +9,7 @@ import bpy  # noqa: F401  独立 bpy 模块需先导入它，mathutils 才可用
 from mathutils import Matrix
 
 import foliage
-from common import (PI, TAU, Builder, anchor, belvedere, drop, export, link_copy, lod, material,
+from common import (PI, TAU, Builder, anchor, belvedere, drop, eave_band, export, link_copy, lod, material,
                     reset, spire, srgb)
 
 R_RIM = 62.0        # 平台半径
@@ -159,6 +159,8 @@ def rotunda(b, c, r, h, door_w, door_h, dome_mat, windows=6, thick=.6, ribs=12, 
     b.lathe('gold', [(r + .82, h - .1), (r + .82, h + .22)], 64, band=1)
     b.lathe('gold', [(r + .82, h + .22), (r + .7, h + .24)], 64)
     b.dome(dome_mat, r * .98, h + .25, r * rise, 64, 14, .03)
+    if dome_mat == 'ivory':
+        eave_band(b, r * .98, h + .25, r * rise, 64, .03, .20)
     b.dome('white', r - thick * .7, h - .2, r * inner, 64, 10, inside=True)
     for i in range(ribs):
         a = TAU * (i + .5) / ribs
@@ -319,7 +321,7 @@ def annexes(c):
     """两侧配殿共用一套网格。"""
     b = Builder('annex')
     dummy = Builder('annex_col')
-    rotunda(b, dummy, 6.5, 5.4, 1.4, 2.5, 'dome', windows=6, ribs=0, rise=.42, inner=.34)
+    rotunda(b, dummy, 6.5, 5.4, 1.4, 2.5, 'ivory', windows=6, ribs=0, rise=.42, inner=.34)
     belvedere(b, 4.3, 7, 4.4, 10, ribs=8, tip=1, lucarnes=4)
     b.lathe('white', [(8.4, -.0), (8.4, .3), (7.9, .3), (7.9, .45), (0, .45)], 48)
     b.lathe('tile', [(5.8, .46), (0, .46)], 48)
@@ -513,7 +515,9 @@ def kiosks(c):
     b.lathe('gold', [(5.05, 5.78), (4.95, 5.8)], 48)
     b.lathe('gold', [(5.5, 6.14), (5.62, 6.16), (5.62, 6.34), (5.5, 6.36)], 48)
     b.dome('wall', 4.4, 4.9, 1.5, 40, 6, inside=True)
-    b.lathe('dome', [(5.6, 6.42), (5.1, 7.1), (4.4, 7.7), (3.6, 8.15), (2.8, 8.4)], 48)
+    b.lathe('dome', [(5.6, 6.42), (5.32, 6.82)], 48)              # 青绿檐带，其上是白色覆顶（概念图 04）
+    b.lathe('gold', [(5.36, 6.80), (5.35, 6.88), (5.26, 6.92)], 48)
+    b.lathe('ivory', [(5.30, 6.84), (5.1, 7.1), (4.4, 7.7), (3.6, 8.15), (2.8, 8.4)], 48)
     belvedere(b, 2.8, 8.3, 3.2, 8, ribs=8, tip=.8, seg=32, lucarnes=4)
     proto = b.build(ao=1.2)
     for x, y in ((-12.5, -37.5), (12.5, -37.5)):     # 中轴两侧，从庭院望去正好成为画框（概念图 04）
@@ -642,7 +646,7 @@ def lamps(c):
 
 def far_look(body):
     """把全部材质并成一个哑光低模；贴图材质取其平均色。"""
-    tint = {'tile': srgb('#f1e8d8'), 'gold': srgb('#d8a63c')}
+    tint = {'tile': srgb('#f1e8d8'), 'gold': srgb('#d8a63c'), 'glaze': srgb('#8fd0d2')}   # 白釉隔远看偏青，与 assets.ts 一致
     verts, faces, colors = [], [], []
     for o in body:
         mat = o.data.materials[0].name

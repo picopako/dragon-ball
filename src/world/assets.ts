@@ -1,6 +1,6 @@
 import {
   Color, DoubleSide, Group, Material, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D,
-  Quaternion, ShaderChunk, SRGBColorSpace, Vector3, type BufferGeometry, type Texture,
+  Quaternion, ShaderChunk, SRGBColorSpace, Vector2, Vector3, type BufferGeometry, type Texture,
 } from 'three';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -36,6 +36,9 @@ const LEAF_NORMAL = ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 
 const TOON_LIGHT = ShaderChunk.lights_lambert_pars_fragment.replace(
   'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
   'float dotNL = 0.80 * smoothstep( 0.02, 0.16, dot( geometryNormal, directLight.direction ) );',
+).replace(
+  'reflectedLight.indirectDiffuse += irradiance *',
+  'reflectedLight.indirectDiffuse += irradiance * vec3( 1.42, 1.32, 1.18 ) *', // 暗面提亮并偏暖：亭内、背光处的角色不发灰
 );
 
 /**
@@ -79,6 +82,17 @@ export class Materials {
     if (s.name === 'toon') return this.toon();
     const { surface } = this.tier;
     const t = this.library.get(s.name);
+    if (s.name === 'glaze') {
+      // 白釉圆顶：借用灰泥贴图，反射天空与云海，受光面白、背光面偏冷蓝
+      const p = this.library.get('plaster')!;
+      const glaze = this.tier.ibl
+        ? new MeshStandardMaterial({ vertexColors: true, map: p.map, normalMap: p.normalMap, normalScale: new Vector2(0.5, 0.5), roughness: 0.34, envMap: this.environment, envMapIntensity: 0.8 })
+        : new MeshLambertMaterial({ vertexColors: true, ...(surface && { map: p.map }) });
+      glaze.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', GLAZE_DISTANCE);
+      };
+      return glaze;
+    }
     if (s.name === 'leaf') return this.leaf(t!.map!);
     if (s.name === 'gold') {
       return new MeshStandardMaterial({
@@ -110,6 +124,10 @@ export class Materials {
     return m;
   }
 }
+
+/** 白釉圆顶隔着空气看会染上天青：82 米内是纯白，到 112 米渐变为淡青绿（概念图 04 近看白、03 全景看青）。 */
+const GLAZE_DISTANCE = /* glsl */ `#include <color_fragment>
+diffuseColor.rgb *= mix(vec3(1.0), vec3(0.16, 0.62, 0.64), 0.9 * smoothstep(82.0, 112.0, length(vViewPosition)));`;
 
 /** 贴图的平均色：低档去掉贴图后用它保持整体色调。 */
 function average(map: Texture) {

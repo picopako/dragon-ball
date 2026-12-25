@@ -51,6 +51,7 @@ PALETTE = {
     'foam': ('#d8effa', .4, 0, {}),
     'gold': ('#ffffff', .32, .75, {}),
     'dome': ('#5cc0c8', .42, .1, {}),        # 概念图 03 的青绿琉璃
+    'ivory': ('#fdf8ec', .4, 0, {}),         # 圆顶白釉：反射天光，暗面自然偏冷
     'cobalt': ('#4f86cc', .42, .1, {}),      # 概念图 05 的蓝琉璃
     'grass': ('#86b54a', 1, 0, {}),
     'stone': ('#ffffff', .9, 0, {}),
@@ -78,12 +79,13 @@ PALETTE = {
 # matte / plaster / tile / stone / relief / roof / gold / wood / rock / grass / leaf / glow / crystal / cloud
 TARGET = {k: 'matte' for k in ('teal', 'foam', 'glass', 'dark', 'red', 'blue', 'soil', 'water', 'paint', 'cloth')}
 TARGET.update({k: 'plaster' for k in ('wall', 'white', 'sand', 'trim', 'blush', 'terracotta')})
-TARGET.update(dome='roof', cobalt='roof', ground='grass', lamp='glow', portal='glow')
+TARGET.update(ivory='glaze', dome='roof', cobalt='roof', ground='grass', lamp='glow', portal='glow')
 for _name in ('matte', 'plaster', 'roof'):
     PALETTE[_name] = ('#ffffff', .8, 0, {})
+PALETTE['glaze'] = ('#ffffff', .38, 0, {})
 PALETTE['glow'] = ('#ffffff', .5, 0, {})
 UNTINTED = ('crystal',)                          # 其余材质导出时都必须带 COLOR_0（颜色与环境光遮蔽）
-SIZE = {'tile': 4.0, 'stone': 6.0, 'plaster': 4.0, 'roof': 2.0, 'relief': 4.0, 'wood': 1.0, 'rock': 9.0, 'grass': 6.0, 'gold': 1.0}
+SIZE = {'glaze': 4.0, 'tile': 4.0, 'stone': 6.0, 'plaster': 4.0, 'roof': 2.0, 'relief': 4.0, 'wood': 1.0, 'rock': 9.0, 'grass': 6.0, 'gold': 1.0}
 
 
 def precise_positions():
@@ -609,7 +611,16 @@ def spire(b, z, r, h):
     b.lathe('gold', [(r * .45, z + 1.2 + r * 1.9), (0, z + h)], 12)
 
 
-def belvedere(b, r, z, h, n, dome='dome', rise=.92, ribs=8, tip=1.0, seg=40, lucarnes=4, x=0, y=0):
+def eave_band(b, r, z, height, seg=48, bulge=.03, top=.26):
+    """白圆顶脚下的青绿琉璃带，上缘压一道细金线。概念图 03 的青绿感由它和檐口承担，圆顶本身是白的。"""
+    k = 1 + .045 / r
+    curve = lambda t: (r * k * (math.cos(t) + bulge * math.sin(2 * t)), z + height * k * math.sin(t))
+    b.lathe('dome', [curve(top * i / 4) for i in range(5)], seg)
+    r1, z1 = curve(top)
+    b.lathe('gold', [(r1 + .02, z1 - .05), (r1 + .05, z1), (r1 - .06, z1 + .09)], seg)
+
+
+def belvedere(b, r, z, h, n, dome='ivory', rise=.92, ribs=8, tip=1.0, seg=40, lucarnes=4, x=0, y=0):
     """拱窗鼓座 + 金檐 + 圆顶 + 塔尖。概念图里主殿、角塔、凉亭共用这一形制。"""
     keep = b.m.copy()
     b.m = b.m @ Matrix.Translation((x, y, 0))
@@ -624,6 +635,8 @@ def belvedere(b, r, z, h, n, dome='dome', rise=.92, ribs=8, tip=1.0, seg=40, luc
     b.lathe('gold', [(r * 1.12, z + h * 1.03), (r * 1.09, z + h * 1.04)], seg)
     base = z + h * 1.05
     b.dome(dome, r * 1.03, base, r * rise, seg, 10, .035)
+    if dome == 'ivory':
+        eave_band(b, r * 1.03, base, r * rise, seg, .035)
     for i in range(ribs):
         a = TAU * (i + .5) / ribs
         pts = []
