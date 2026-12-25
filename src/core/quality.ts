@@ -14,7 +14,7 @@ export interface Tier {
   dpr: number;
   shadow: number;
   anisotropy: number;
-  /** 云海面片层数与积云数量。 */
+  /** 云下薄云的层数与积云数量。 */
   sheets: number;
   cumulus: number;
   /** LOD 切换距离与剔除距离的倍率。 */
@@ -23,8 +23,8 @@ export interface Tier {
 
 export const TIERS: Record<TierName, Tier> = {
   low: { label: 'Low', scale: 0.81, foveation: 0.8, msaa: false, dpr: 1, shadow: 1024, anisotropy: 2, sheets: 1, cumulus: 9, reach: 0.6 },
-  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, anisotropy: 4, sheets: 2, cumulus: 18, reach: 0.8 },
-  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, anisotropy: 8, sheets: 3, cumulus: 30, reach: 1 },
+  medium: { label: 'Medium', scale: 0.9, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, anisotropy: 4, sheets: 1, cumulus: 18, reach: 0.8 },
+  high: { label: 'High', scale: 1, foveation: 0.4, msaa: true, dpr: 1.5, shadow: 2048, anisotropy: 8, sheets: 2, cumulus: 36, reach: 1 },
 };
 
 /** 双眼合计的帧预算；统计面板与 benchmark 都以此判定是否达标。 */

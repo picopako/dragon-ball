@@ -38,19 +38,24 @@ def srgb(hex_color):
 
 # 名称: (颜色, 粗糙度, 金属度, 额外选项)
 PALETTE = {
-    'wall': ('#f6f0e2', .82, 0, {}),
+    'wall': ('#fbf6ec', .82, 0, {}),
     'white': ('#fffaf0', .7, 0, {}),
     'tile': ('#ffffff', .55, 0, {'tex': 'tile'}),
-    'terracotta': ('#d08a5a', .7, 0, {}),
-    'sand': ('#dcc39a', .8, 0, {}),
-    'gold': ('#e3a72f', .32, .75, {}),
-    'dome': ('#e8912d', .42, .1, {}),
+    'terracotta': ('#b8795a', .7, 0, {}),
+    'sand': ('#e3d3b4', .8, 0, {}),
+    'trim': ('#d9bf86', .8, 0, {}),          # 铺装里的浅金线
+    'blush': ('#e2c0a4', .8, 0, {}),
+    'teal': ('#3f8ea6', .5, 0, {}),
+    'foam': ('#d8effa', .4, 0, {}),
+    'gold': ('#cc9c48', .32, .75, {}),
+    'dome': ('#66b8cc', .42, .1, {}),        # 概念图 03 的青绿琉璃
+    'grass': ('#6fae3c', 1, 0, {}),
     'stone': ('#ffffff', .9, 0, {'tex': 'stone'}),
-    'glass': ('#2d5877', .15, .1, {'double': True}),
+    'glass': ('#40566e', .15, .1, {'double': True}),
     'dark': ('#3a2d28', .8, 0, {}),
     'wood': ('#8a5a34', .8, 0, {}),
     'red': ('#c23b2c', .75, 0, {}),
-    'blue': ('#2f62b8', .6, 0, {}),
+    'blue': ('#4272b4', .6, 0, {}),
     'leaf': ('#ffffff', .75, 0, {'double': True}),
     'soil': ('#6a4a32', 1, 0, {}),
     'lamp': ('#fff1c4', .5, 0, {'emit': 3.0}),
@@ -59,15 +64,15 @@ PALETTE = {
     'paint': ('#ffffff', .85, 0, {}),       # 颜色全部来自顶点色
     'cloud': ('#ffffff', 1, 0, {}),
     'ground': ('#ffffff', 1, 0, {}),
-    'crystal': ('#8fd0ff', .05, 0, {'alpha': .32}),
+    'crystal': ('#e4f3ff', .05, 0, {'alpha': .2}),
     'cloth': ('#ffffff', .9, 0, {'double': True}),
 }
 
 
 # 性能约定：纯色哑光材质全部并入 matte（颜色写进顶点色），运行时只剩 8 种场景材质：
 # matte / tile / stone / gold / glow / leaf / crystal / cloud
-TARGET = {k: 'matte' for k in ('wall', 'white', 'terracotta', 'sand', 'dome', 'glass', 'dark', 'wood', 'red', 'blue',
-                               'soil', 'water', 'paint', 'ground', 'cloth')}
+TARGET = {k: 'matte' for k in ('wall', 'white', 'trim', 'blush', 'teal', 'foam', 'terracotta', 'sand', 'dome', 'glass', 'dark', 'wood', 'red', 'blue',
+                               'soil', 'grass', 'water', 'paint', 'ground', 'cloth')}
 TARGET.update(lamp='glow', portal='glow')
 PALETTE['matte'] = ('#ffffff', .8, 0, {})
 PALETTE['glow'] = ('#ffffff', .5, 0, {})
@@ -96,22 +101,22 @@ def make_texture(kind, n=512):
     rng = np.random.default_rng(11)
     fbm = sum(_noise(n, c, rng) * w for c, w in ((4, .4), (8, .3), (32, .2), (128, .1)))
     y, x = np.mgrid[0:n, 0:n] / n
-    if kind == 'tile':          # 2x2 米一张，内含 2x2 块方砖，对角色差形成棋盘感
-        qx, qy = (x * 2) % 1, (y * 2) % 1
-        checker = ((x * 2).astype(int) + (y * 2).astype(int)) % 2
-        base = np.where(checker[..., None] > 0, [.945, .905, .82], [.90, .845, .74])
+    if kind == 'tile':          # 4x4 米一张，1 米方砖，奶白 / 米黄 / 浅粉随机混铺（概念图 04）
+        tones = np.array([[.97, .945, .89], [.95, .90, .81], [.985, .965, .925], [.91, .82, .69], [.96, .92, .85], [.94, .85, .76]])
+        pick = rng.choice(6, (4, 4), p=[.28, .2, .27, .09, .12, .04])
+        base = tones[pick[(y * 4).astype(int), (x * 4).astype(int)]]
+        qx, qy = (x * 4) % 1, (y * 4) % 1
         edge = np.minimum(np.minimum(qx, 1 - qx), np.minimum(qy, 1 - qy))
-        inset = (np.abs(edge - .11) < .008)[..., None]
-        col = base * (.94 + .12 * fbm[..., None])
-        col = np.where(inset, col * .90, col)
-        col = np.where((edge < .012)[..., None], np.array([.70, .60, .47]), col)
-    else:                       # 石砌：错缝砖 + 斑驳
-        row = (y * 8).astype(int)
-        qx, qy = (x * 4 + .5 * (row % 2)) % 1, (y * 8) % 1
-        edge = np.minimum(np.minimum(qx, 1 - qx) * 2, np.minimum(qy, 1 - qy))
-        tone = rng.random((8, 5))[row, (x * 4 + .5 * (row % 2)).astype(int) % 4]
-        col = np.array([.86, .77, .62]) * (.80 + .22 * fbm + .10 * tone)[..., None]
-        col = np.where((edge < .05)[..., None], col * .78, col)
+        col = base * (.93 + .13 * fbm[..., None])
+        col = np.where((edge < .018)[..., None], np.array([.74, .67, .57]), col)
+    else:                       # 大理石板：6 米一张，3 米见方，细灰纹
+        warp = np.abs(((x + y * .6) * 2 + fbm * 2.6) % 1 - .5)
+        vein = np.clip(1 - warp / .022, 0, 1) * np.clip(fbm * 2.4 - .8, 0, 1)
+        qx, qy = (x * 2) % 1, (y * 2) % 1
+        edge = np.minimum(np.minimum(qx, 1 - qx), np.minimum(qy, 1 - qy))
+        col = np.array([.965, .95, .92]) * (.90 + .16 * fbm)[..., None]
+        col = col * (1 - .16 * vein[..., None])
+        col = np.where((edge < .0065)[..., None], col * .74, col)
     img = bpy.data.images.new(kind, n, n, alpha=False)
     px = np.ones((n, n, 4), dtype=np.float32)
     px[..., :3] = np.clip(col, 0, 1)
@@ -357,7 +362,7 @@ class Builder:
                 mesh.materials.append(material(target))
                 tex = PALETTE[target][3].get('tex')
                 if tex:
-                    box_uv(mesh, 2.0 if tex == 'tile' else 6.0)
+                    box_uv(mesh, 4.0 if tex == 'tile' else 6.0)
                 if target in TINTED or (ao and target == 'stone'):
                     layer = mesh.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
                     layer.data.foreach_set('color', np.array(colors, dtype=np.float32).ravel())
@@ -490,3 +495,42 @@ def export(filename):
             tris += len(o.data.loop_triangles)
     print(f'[models] {filename}: {os.path.getsize(path) / 1024:.0f} KB, {tris} tris, '
           f'{len(bpy.data.objects)} objects', flush=True)
+
+
+# ---------------------------------------------------------------- 共用建筑构件
+def spire(b, z, r, h):
+    """塔尖：珠串 + 尖锥。"""
+    b.lathe('gold', [(r * 1.5, z), (r * 1.6, z + .3), (r * .7, z + .8), (r * .6, z + 1.3)], 16)
+    b.ball('gold', (0, 0, z + 1.3 + r), r, 16, 10)
+    b.lathe('gold', [(r * .45, z + 1.2 + r * 1.9), (0, z + h)], 12)
+
+
+def belvedere(b, r, z, h, n, dome='dome', rise=.92, ribs=8, tip=1.0, seg=40, lucarnes=4, x=0, y=0):
+    """拱窗鼓座 + 金檐 + 圆顶 + 塔尖。概念图里主殿、角塔、凉亭共用这一形制。"""
+    keep = b.m.copy()
+    b.m = b.m @ Matrix.Translation((x, y, 0))
+    b.lathe('gold', [(r, z - .02), (r * 1.05, z), (r * 1.05, z + h * .07), (r, z + h * .09)], seg)
+    w = min(PI * r / n * .64, h * .3)
+    ops = [(-1.5 * PI + TAU * (i + .5) / n, w, z + h * .2, z + h * .82 - w) for i in range(n)]
+    b.round_wall('wall', r, r * .86, z, z + h, ops, step=TAU * r / n / 2)
+    b.lathe('glass', [(r * .8, z + .02), (r * .8, z + h)], seg)          # 鼓座内部的暗面
+    b.lathe('wall', [(r, z + h * .9), (r * 1.09, z + h * .97), (r * 1.09, z + h * 1.04), (r, z + h * 1.06)], seg)
+    b.lathe('gold', [(r * 1.09, z + h * .975), (r * 1.12, z + h * .985), (r * 1.12, z + h * 1.03), (r * 1.09, z + h * 1.04)], seg)
+    base = z + h * 1.05
+    b.dome(dome, r * 1.03, base, r * rise, seg, 10, .035)
+    for i in range(ribs):
+        a = TAU * (i + .5) / ribs
+        pts = []
+        for k in range(7):
+            t = PI / 2 * k / 6
+            rr = r * 1.04 * (math.cos(t) + .035 * math.sin(2 * t))
+            pts.append((rr * math.cos(a), rr * math.sin(a), base + r * rise * 1.005 * math.sin(t)))
+        b.tube('gold', pts, r * .014, 4)
+    for i in range(lucarnes):                                            # 圆顶脚下的小老虎窗
+        a = -PI / 2 + TAU * i / lucarnes
+        c, s, k = math.cos(a), math.sin(a), r * .1
+        b.ball('wall', (r * 1.0 * c, r * 1.0 * s, base + k * 1.2), (k * .9, k * 1.15, k * 1.9), 12, 8, (0, 0, a))
+        b.ball('gold', (r * 1.045 * c, r * 1.045 * s, base + k * 1.2), (k * .6, k * .78, k * 1.35), 12, 8, (0, 0, a))
+        b.ball('glass', (r * 1.075 * c, r * 1.075 * s, base + k * 1.15), (k * .42, k * .52, k * 1.0), 10, 6, (0, 0, a))
+    spire(b, base + r * rise - .1 * tip, .42 * tip, 4.2 * tip)
+    b.m = keep

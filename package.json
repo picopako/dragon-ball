@@ -10,7 +10,8 @@
     "models": "sh tools/blender/build.sh",
     "test": "node tests/walkthrough.mjs",
     "test:xr": "node tests/xr.mjs",
-    "bench": "node tests/bench.mjs"
+    "bench": "node tests/bench.mjs",
+    "compare": "node tests/compare.mjs"
   },
   "dependencies": {
     "three": "^0.188.0"

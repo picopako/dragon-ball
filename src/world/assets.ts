@@ -70,7 +70,7 @@ export class Materials {
     if (s.name === 'glow') return new MeshBasicMaterial({ vertexColors: true, fog: true });
     if (s.map) s.map.anisotropy = this.anisotropy;
     const m = new MeshLambertMaterial({ map: s.map, color: s.color, side: s.side, vertexColors: s.name !== 'tile' && s.name !== 'crystal' });
-    if (s.name === 'crystal') Object.assign(m, { transparent: true, opacity: 0.34, depthWrite: false });
+    if (s.name === 'crystal') Object.assign(m, { transparent: true, opacity: 0.24, depthWrite: false });
     return m;
   }
 }

@@ -7,7 +7,7 @@ import math
 import bpy  # noqa: F401
 from mathutils import Matrix
 
-from common import PI, TAU, Builder, anchor, export, reset
+from common import PI, TAU, Builder, anchor, belvedere, export, reset
 
 FRONT = -PI / 2
 
@@ -21,34 +21,23 @@ def hourglass(b, c, x, y):
     prof = [(1.75, .8), (1.85, 1.6), (1.7, 2.8), (1.15, 3.8), (.42, 4.5), (.22, 4.7), (.42, 4.9), (1.15, 5.6),
             (1.7, 6.6), (1.85, 7.8), (1.75, 8.6)]
     b.lathe('crystal', prof, 32, local=m)
-    b.lathe('paint', [(1.6, .85), (1.62, 1.5), (1.1, 2.1), (0, 2.9)], 28, color='#f3d48a', local=m)
-    b.lathe('paint', [(0, 4.72), (.18, 4.72), (.95, 5.6), (1.35, 6.3), (.8, 6.15), (0, 5.8)], 28, color='#f3d48a', local=m)
-    b.cyl('paint', .035, .035, 2.8, 4.75, 6, x, y, '#f3d48a')
+    b.lathe('paint', [(1.6, .85), (1.62, 1.5), (1.1, 2.1), (0, 2.9)], 28, color='#ffe08a', local=m)
+    b.lathe('paint', [(0, 4.72), (.18, 4.72), (.95, 5.6), (1.35, 6.3), (.8, 6.15), (0, 5.8)], 28, color='#ffe08a', local=m)
+    b.cyl('paint', .035, .035, 2.8, 4.75, 6, x, y, '#ffe08a')
     for i in range(4):
         a = PI / 4 + TAU * i / 4
         px, py = x + 2.05 * math.cos(a), y + 2.05 * math.sin(a)
-        b.cyl('gold', .16, .16, .8, 8.6, 10, px, py)
-        for z in (1.3, 4.7, 8.1):
-            b.ball('blue', (px, py, z), .26, 10, 8)
-    b.lathe('gold', [(.9, 9.4), (.5, 9.8), (.2, 10.2), (0, 10.9)], 16, local=m)
+        b.cyl('blue', .19, .19, .8, 8.6, 10, px, py)
+        for z in (1.0, 3.2, 6.2, 8.4):
+            b.ball('gold', (px, py, z), (.3, .3, .22), 10, 8)
+    b.lathe('blue', [(2.2 * math.cos(t), 9.4 + 1.3 * math.sin(t)) for t in (PI / 2 * k / 8 for k in range(8))] + [(0, 10.7)], 32, local=m)
+    b.lathe('gold', [(.5, 10.6), (.3, 11), (.42, 11.3), (.12, 11.7), (0, 12.4)], 16, local=m)
     c.cyl('COL', 2.6, 2.5, 0, 9.4, 12, x, y)
 
 
 def floor(b, c):
-    # 近处完整方砖，向外逐块散落，直至完全消失在白色里
-    b.lathe('tile', [(15, 0), (0, 0)], 64)
-    b.lathe('gold', [(15.25, -.12), (15.25, .02), (15, .02), (15, 0)], 64)
-    for i in range(-30, 31):
-        for j in range(-42, 20):
-            x, y = i + .5, j + .5
-            d = math.hypot(x, y)
-            if d < 16 or d > 41:
-                continue
-            h = math.sin(i * 127.1 + j * 311.7) * 43758.5453
-            if h - math.floor(h) > ((41 - d) / 25) ** 1.4:
-                continue
-            b.add('tile', [(x - .48, y - .48, .005), (x + .48, y - .48, .005), (x + .48, y + .48, .005), (x - .48, y + .48, .005)],
-                  [(0, 1, 2, 3)])
+    # 大理石地面一直铺远，由白雾把它融进虚空（概念图 05）
+    b.lathe('stone', [(r, 0) for r in (150, 100, 66, 44, 30, 20, 12, 6, 0)], 48)
     # 虚空地面只有碰撞，没有可见几何
     c.add('COL', [(-600, -600, 0), (600, -600, 0), (600, 600, 0), (-600, 600, 0)], [(0, 1, 2, 3)])
 
@@ -66,9 +55,14 @@ def quarters(b, c):
     c.round_wall('COL', r, r - .6, 0, h, ops, step=2)
     b.lathe('white', [(r, h - .5), (r + .6, h - .1), (r + .6, h + .25), (r * .9, h + .25)], 64)
     b.lathe('gold', [(r + .6, h), (r + .72, h + .02), (r + .72, h + .16), (r + .6, h + .18)], 64)
-    b.dome('white', r, h + .2, r * .85, 64, 18, .03)
-    b.dome('white', r - .4, h - .2, r * .75, 64, 12, inside=True)
-    b.lathe('gold', [(.7, h + 6.9), (.5, h + 7.4), (.2, h + 7.8), (0, h + 9.6)], 16)
+    b.lathe('blue', [(r + .04, h - 1.15), (r + .12, h - 1.1), (r + .12, h - .6), (r + .04, h - .55)], 64)
+    b.dome('white', r, h + .2, r * .48, 64, 12, .03)
+    b.dome('white', r - .4, h - .2, r * .4, 64, 10, inside=True)
+    belvedere(b, 5.2, h + 2.5, 3.2, 12, 'white', rise=.9, ribs=8, tip=1.1, seg=48, lucarnes=4)
+    for i in range(4):
+        a = PI / 4 + PI / 2 * i
+        b.lathe('white', [(1.7, h + .2), (1.7, h + 1.2), (1.5, h + 1.6)], 20, local=Matrix.Translation((6.3 * math.cos(a), 6.3 * math.sin(a), 0)))
+        belvedere(b, 1.35, h + 1.5, 1.8, 6, 'white', ribs=0, tip=.5, seg=20, lucarnes=0, x=6.3 * math.cos(a), y=6.3 * math.sin(a))
     for i in range(3):
         a = FRONT + (i - 1) * .72
         b.ball('blue', ((r + .05) * math.cos(a), (r + .05) * math.sin(a), 5.35), (.32, .32, .32), 12, 8)
@@ -76,7 +70,7 @@ def quarters(b, c):
     for s in (-1, 1):
         m = Matrix.Translation((s * 9.6, .8, 0))
         b.lathe('white', [(2.2, -.36), (2.2, 3.6), (2.5, 3.75), (2.5, 4), (2.15, 4)], 32, local=m)
-        b.lathe('white', [(2.15 * math.cos(t), 4 + 2.1 * math.sin(t)) for t in (PI / 2 * k / 10 for k in range(10))]
+        b.lathe('blue', [(2.15 * math.cos(t), 4 + 2.1 * math.sin(t)) for t in (PI / 2 * k / 10 for k in range(10))]
                 + [(0, 6.1)], 32, local=m)
         b.lathe('gold', [(.25, 6.05), (.15, 6.4), (0, 7.2)], 12, local=m)
         c.cyl('COL', 2.3, 2.2, -.36, 5, 12, s * 9.6, .8)

@@ -23,7 +23,7 @@ export class Nimbus {
     this.model = model;
     model.traverse((o) => {
       if (!(o instanceof Mesh)) return;
-      o.material = new MeshLambertMaterial({ vertexColors: true, emissive: '#ff9a1c', emissiveIntensity: 0.22 });
+      o.material = new MeshLambertMaterial({ vertexColors: true, emissive: '#ffc04a', emissiveIntensity: 0.16 });
     });
     rider.root.position.set(0, -0.02, 0.1);
     model.add(rider.root);

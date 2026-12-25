@@ -78,8 +78,8 @@ export class World {
     const rod = new Mesh(new CylinderGeometry(0.55, 0.55, to - from, 16), red);
     rod.position.y = (from + to) / 2;
     group.add(rod);
-    for (const y of [from + 2, to - 2]) {
-      const cap = new Mesh(new CylinderGeometry(0.75, 0.75, 4, 16), gold);
+    for (const y of [from + 0.5, to - 0.5]) {
+      const cap = new Mesh(new CylinderGeometry(0.75, 0.75, 1, 16), gold);
       cap.position.y = y;
       group.add(cap);
     }
@@ -161,7 +161,7 @@ export class World {
     const inVoid = this.region === 'void';
     if (!inVoid) this.setRegion(this.regionAt(camera.y));
     const cloud = inVoid ? 0 : Clouds.density(camera.y);
-    if (!inVoid) this.clouds.update(time, camera.y);
+    if (!inVoid) this.clouds.update(time, camera, this.region === 'lookout');
 
     // 云海把世界分成上下两半：在白雾最浓时切换，另一半不提交绘制
     const above = this.region === 'lookout';

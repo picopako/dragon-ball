@@ -96,6 +96,9 @@ kbd {
 .resume { left: 50%; top: 45%; transform: translate(-50%, -50%); padding: 12px 22px; background: var(--shade); border-radius: 8px; }
 .stats { right: 24px; top: 100px; margin: 0; font-size: 12px; padding: 8px 12px; line-height: 1.6; background: var(--shade); border-radius: 6px; }
 
+
+.stats:empty { display: none; }
+
 .pad { right: 16px; bottom: 26px; display: grid; grid-template-columns: repeat(3, 60px); gap: 10px; }
 .pad button { width: 60px; height: 60px; border-radius: 50%; background: var(--shade); touch-action: none; }
 

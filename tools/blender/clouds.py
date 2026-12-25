@@ -68,21 +68,21 @@ def nimbus():
         for k in range(4):
             t = k / 3
             balls.append((s * (.62 + .1 * t), 1.2 + .95 * t, -.2 + .18 * t, .27 * (1 - t) + .07, .8))
-    puff('nimbus', balls, .06, 3600, '#f0951f', '#ffe873', 5)
+    puff('nimbus', balls, .06, 3600, '#e9b13c', '#fff3a6', 4)
     export('nimbus.glb')
 
 
 def cumulus():
     reset()
-    for idx, (n, spread, tall) in enumerate(((16, 1.0, 1.0), (22, 1.7, .7), (13, .8, 1.5))):
+    for idx, (n, spread, tall) in enumerate(((34, 1.0, 1.25), (44, 1.7, .8), (30, .8, 2.1))):
         rnd = random.Random(20 + idx)
         balls = []
         for _ in range(n):
             a, d = rnd.uniform(0, TAU), rnd.random() ** .6
-            r = rnd.uniform(2.2, 4.2) * (1.15 - .55 * d)
+            r = rnd.uniform(1.5, 3.9) * (1.15 - .5 * d)
             balls.append((d * 8 * spread * math.cos(a), d * 5.5 * math.sin(a), (1 - d) * 5 * tall * rnd.random() + r * .25, r, .9))
         balls.append((0, 0, 0, 5 * spread, .35))
-        puff(f'cumulus_{idx}', balls, .42, 900, '#a9bfdc', '#ffffff', 4)
+        puff(f'cumulus_{idx}', balls, .34, 2200, '#93a3c4', '#ffffff', 4)
     export('clouds.glb')
 
 

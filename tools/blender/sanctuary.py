@@ -36,7 +36,7 @@ def terrain(b, c):
     def color(p):
         n = noise.noise(Vector((p.x / 38, p.y / 38, 1))) * .5 + .5
         m = noise.noise(Vector((p.x / 9, p.y / 9, 5))) * .5 + .5
-        g = [.12 + .12 * n + .04 * m, .30 + .12 * n + .05 * m, .05 + .03 * n]
+        g = [.17 + .17 * n + .06 * m, .36 + .13 * n + .06 * m, .06 + .04 * n]
         d = math.hypot(p.x, p.y)
         path = max(0, 1 - abs(p.x + 3 * math.sin(p.y / 14)) / 5) * (p.y < -8) * max(0, 1 + p.y / 130)
         near = max(0, 1 - max(0, d - 13) / 12)
@@ -56,7 +56,7 @@ def forest():
         z, r = 2.2 + k * 2.1, 2.9 - k * .62
         g = .75 + .14 * k
         p.lathe('leaf', [(0, z + .5), (r, z), (r * .45, z + 1.7), (0, z + 3.1)], 9,
-                color=lambda v, g=g: (.05 * g, .20 * g, .07 * g))
+                color=lambda v, g=g: (.08 * g, .25 * g, .08 * g))
     pine = p.build(30, into='leaf')
     far = Builder('LOD1_pine')
     for z, r, h in ((1.4, 2.7, 5), (5.2, 1.7, 5)):
@@ -66,7 +66,7 @@ def forest():
     o.tube('paint', [(0, 0, -1), (.1, 0, 2), (0, 0, 4)], [.5, .34, .25], 7, '#6b4a2e')
     for x, y, z, r in ((0, 0, 6, 2.7), (1.6, .5, 5, 1.8), (-1.5, .8, 5.2, 1.9), (.2, -1.5, 5, 1.8)):
         o.ball('leaf', (x, y, z), (r, r, r * .85), 10, 7,
-               color=lambda v: tuple(s * (.75 + .3 * v.z) for s in (.17, .38, .08)))
+               color=lambda v: tuple(s * (.75 + .3 * v.z) for s in (.21, .42, .10)))
     oak = o.build(60, into='leaf')
     lod(oak, 'oak_leaf', .13)
     n = 0
@@ -76,7 +76,7 @@ def forest():
         if noise.noise(Vector((x / 90, y / 90, 7))) < -.12 or (abs(x) < 34 and y < 0 and d < 170):
             continue
         s = rnd.uniform(.8, 1.7)
-        link_copy(pine if rnd.random() < .7 else oak, x, y, height(x, y), rnd.uniform(0, TAU), s)
+        link_copy(pine if rnd.random() < .3 else oak, x, y, height(x, y), rnd.uniform(0, TAU), s)
         n += 1
     drop(pine + oak)
 
