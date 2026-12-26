@@ -81,7 +81,7 @@ export function installXR(renderer, scene, base, opts) {
     stickFlight: false, orientation: new T.Quaternion(), rayOrigin: vector(), rayDirection: vector(),
     active: false, available: false, menu: false,
     referenceSpaceType: 'local', eyeHeight: 1.6,
-    /** 显式输入降级链层级：hand → controller → gaze → head */
+    /** 当前输入方式，优先级：controller → hand → gaze / head（只能选中） */
     inputMode: 'head',
     source: 'head',
     handTracked: false,
@@ -91,6 +91,8 @@ export function installXR(renderer, scene, base, opts) {
     squeezeHeld: false, squeezeEdge: false, squeezeReleased: false,
     pinchHeld: false, pinchEdge: false,
     primaryHeld: false,
+    /** 食指指向的世界射线，at 为最近一次有效的时刻；步行时用来瞄准瞬移 */
+    handAim: { origin: vector(), direction: vector(), at: -Infinity },
     dt: 0, turn: 0, pitch: 0, lift: 0,
     begin, draw, settle, absorb, enter: () => {}, setExternalCursor,
     pulse(strength = .25, ms = 30) {
@@ -101,7 +103,7 @@ export function installXR(renderer, scene, base, opts) {
   state.openMenu = () => { if (lastView) open(lastView) }
 
   let session, pending = false, last = 0, initPose = true, previous = false, blocked = false
-  let quickHeld = false, click = false, menuKey = false, current = -1, activatedAt = -Infinity
+  let snapped = false, quickHeld = false, click = false, menuKey = false, current = -1, activatedAt = -Infinity
   let prevTrigger = false, prevSqueeze = false, prevPinch = false
   let handSelectClick = false, lastHandSelectAt = -Infinity
   let wasEnabled, wasClear, reference, transient = null, xrTarget
@@ -162,12 +164,7 @@ export function installXR(renderer, scene, base, opts) {
       state.setFoveation(opts.quality?.foveation ?? .65)
       if (opts.watch) {
         state.governor ??= opts.watch(opts.quality, {
-          foveation: state.setFoveation,
-          frameRate(hz) {
-            if ((session.frameRate || 90) > hz && session.supportedFrameRates?.includes(hz)) {
-              session.updateTargetFrameRate?.(hz).then(() => state.governor.rate(hz)).catch(() => {})
-            }
-          }
+          foveation: state.setFoveation
         })
         state.governor.start(session.frameRate || 72)
       }
@@ -430,9 +427,11 @@ export function installXR(renderer, scene, base, opts) {
   let paintKey = ''
   function paint(hit) {
     const page = opts.page?.()
-    if (page?.actions) for (const [i, [name, run]] of page.actions.entries()) {
-      buttons[i].text = name
-      buttons[i].run = run
+    // 页面没给出的按钮回到默认（回正 / 收起 / 退出）
+    for (const [i, b] of buttons.entries()) {
+      const [name, run] = page?.actions?.[i] ?? actions[i]
+      b.text = tr(name)
+      b.run = run
     }
     const modeLabel = { hand: '手势|Hand', controller: '手柄|Controller', gaze: '注视|Gaze', head: '头瞄|Head' }[state.inputMode] || '头瞄|Head'
     const key = String(!!page?.choice) + hit + state.inputMode + state.source + (page?.title ?? '') + (page?.hint ?? '') + buttons.map(b => b.text).join()
@@ -503,7 +502,7 @@ export function installXR(renderer, scene, base, opts) {
     const hint = translate(page?.hint) || tr(
       state.inputMode === 'controller' ? (opts.controllerHint || opts.hint)
         : state.inputMode === 'hand' ? opts.hint
-        : (opts.gazeHint || '注视目标或地面 1 秒选中/瞬移 · 看右下角徽记开菜单')
+        : (opts.gazeHint || '注视目标 1 秒选中 · 看右下角徽记开菜单')
     )
     if (hint.length <= 34) text(hint, split + 576, ph - 72, 31, light, 1050)
     else {
@@ -618,7 +617,7 @@ export function installXR(renderer, scene, base, opts) {
     }
 
     const sources = Array.from(session.inputSources)
-    // 第 1 层优先级检测：手势追踪是否可用（先判断手部关节是否真实可读）
+    // 手部关节是否真实可读
     let handTracked = false
     for (const s of sources) {
       if (s.hand && readHand(frame, s, reference)) {
@@ -628,7 +627,7 @@ export function installXR(renderer, scene, base, opts) {
     }
     state.handTracked = handTracked
 
-    // 第 2 层：手柄采样（手势可用时仅当手柄有按键/摇杆明确操作才接管；无手势时手柄直接就绪）
+    // 手柄优先于手势；手柄闲置 3.5 秒且看得到手时才让给手势
     const { pointer, active, changed } = controllers.sample(
       now, frame, reference, sources, controllerSelect, viewer, controllerSqueeze, handTracked
     )
@@ -719,7 +718,6 @@ export function installXR(renderer, scene, base, opts) {
     const direct = !!transient
     let pose = pointer?.ray || (gaze ? aimPose : transient || aimPose)
     state.source = pointer ? 'controller' : gaze ? 'gaze' : direct ? 'select' : 'head'
-    // 明确记录当前生效的降级层级：手势 → 手柄 → 注视 → 头瞄
     state.inputMode = pointer ? 'controller' : handTracked ? 'hand' : gaze ? 'gaze' : 'head'
 
     const rawSeal = useSeal && !state.menu && !pointer && !direct && hit(seal, sight) >= 0
@@ -794,10 +792,16 @@ export function installXR(renderer, scene, base, opts) {
     quickHeld = quick
 
     const response = x => Math.sign(x) * Math.pow(Math.max(0, (Math.abs(x) - .18) / .82), 1.45)
+    const walking = !!opts.walking?.()
+    if (Math.abs(spin) < .35) snapped = false
     if (free && pointer) {
-      const interval = Math.min(state.dt, 1 / 30)
-      state.turn -= response(spin) * interval * .79
-    } else if (free && hand && !rightFist) {
+      if (opts.smoothTurn?.()) state.turn -= response(spin) * Math.min(state.dt, 1 / 30) * .79
+      else if (!snapped && Math.abs(spin) > .6) {
+        // 分段转身：推一下转 30°，回中后才能再转
+        snapped = true
+        state.turn -= Math.sign(spin) * Math.PI / 6
+      }
+    } else if (free && hand && !rightFist && !walking) {
       const horiz = Math.hypot(hand.direction.x, hand.direction.z)
       if (horiz > .35) {
         const headYaw = Math.atan2(-state.roomLook.x, -state.roomLook.z)
@@ -830,12 +834,16 @@ export function installXR(renderer, scene, base, opts) {
 
     state.action = free && !flyingHands && (pinchNow || inspect || direct)
     // 双手捏合（左或右）、手柄 B/Y、系统点选均可触发交互
-    state.pressed = !rightFist && !trigger && free && !onSeal && !flyingHands && (primaryEdge || direct)
+    state.pressed = !rightFist && !trigger && free && !onSeal && (!flyingHands || walking) && (primaryEdge || direct)
 
     if (hands.held) handDrive.reset()
     if (free && hand) {
       flyingUntil = now + 320
-      state.rayDirection.copy(hand.direction).applyQuaternion(rot)
+      if (walking) {
+        state.handAim.origin.copy(hand.origin).applyQuaternion(rot).add(rig.position)
+        state.handAim.direction.copy(hand.direction).applyQuaternion(rot)
+        state.handAim.at = now
+      } else state.rayDirection.copy(hand.direction).applyQuaternion(rot)
     }
     state.grip = free && (grip || !!hand?.boost)
     state.stickFlight = free && !!pointer && !trigger

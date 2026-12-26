@@ -93,8 +93,59 @@ def _bake_cloud_colors(mesh, deep_hex, mid_hex, high_hex, reach=0.95, rays=28):
     mesh.color_attributes.render_color_index = 0
 
 
-def puff(name, balls, voxel, tris, deep, mid, high, smooth=3):
-    """balls: [(x, y, z, r, 垂直压缩)]。"""
+def _make_halo(source_obj, name, tris, deep_hex, high_hex):
+    """基于同一体素融合云体生成 ~2200 面低模膨胀外晕壳，保持零孤岛与平滑法线。"""
+    dup = bpy.data.objects.new(name, source_obj.data.copy())
+    bpy.context.scene.collection.objects.link(dup)
+
+    s = dup.modifiers.new('smooth', 'SMOOTH')
+    s.factor, s.iterations = 0.5, 5
+    dg = bpy.context.evaluated_depsgraph_get()
+    # source_obj 已由主体 decimate 三角化，polygons 数量即三角面数（不再 ×2）
+    n = len(dup.evaluated_get(dg).data.polygons)
+    d = dup.modifiers.new('decimate', 'DECIMATE')
+    d.ratio = min(1.0, tris / max(n, 1))
+
+    dg = bpy.context.evaluated_depsgraph_get()
+    mesh = bpy.data.meshes.new_from_object(dup.evaluated_get(dg))
+    dup.modifiers.clear()
+    dup.data = mesh
+    mesh.name = name
+
+    _keep_largest_component(mesh)
+    mesh.shade_smooth()
+    mesh.update()
+
+    # 沿平滑法线柔和外扩：主体云瓣外扩 ~11 cm，尾尖渐收至 ~5 cm，悟空脚底站立区收薄不糊靴子
+    deep, high = srgb(deep_hex), srgb(high_hex)
+    zs = [v.co.z for v in mesh.vertices]
+    z0, z1 = min(zs), max(zs)
+    span_z = max(z1 - z0, 1e-4)
+    col = mesh.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
+
+    for i, v in enumerate(mesh.vertices):
+        tail_t = max(0.0, min(1.0, (v.co.y - 1.35) / 2.25))
+        r_xy = math.hypot(v.co.x, v.co.y + 0.05)
+        foot_mask = 1.0
+        if v.co.z > 0.02 and r_xy < 0.72:
+            foot_mask = 0.18 + 0.82 * max(0.0, (r_xy - 0.30) / 0.42)
+        inflate = (0.115 * (1.0 - 0.52 * tail_t)) * foot_mask
+        v.co = v.co + v.normal * inflate
+
+        hz = max(0.0, min(1.0, (v.co.z - z0) / span_z))
+        t = 0.55 * hz + 0.45 * (v.normal.z * 0.5 + 0.5)
+        t = max(0.0, min(1.0, t))
+        col.data[i].color = (*(a_ + (b_ - a_) * t for a_, b_ in zip(deep, high)), 1.0)
+
+    mesh.color_attributes.active_color = col
+    mesh.color_attributes.render_color_index = 0
+    mesh.update()
+    mesh.materials.append(material('cloud'))
+    return dup
+
+
+def puff(name, balls, voxel, tris, deep, mid, high, smooth=3, halo_tris=1950):
+    """balls: [(x, y, z, r, 垂直压缩)]。返回 (主体网格, 低模外晕壳)。"""
     bm = bmesh.new()
     bmesh.ops.create_icosphere(bm, subdivisions=3, radius=1)
     unit = [tuple(v.co) for v in bm.verts]
@@ -130,7 +181,9 @@ def puff(name, balls, voxel, tris, deep, mid, high, smooth=3):
     _bake_cloud_colors(mesh, deep, mid, high)
     mesh.shade_smooth()
     mesh.materials.append(material('cloud'))
-    return o
+
+    halo = _make_halo(o, f'{name}_halo', halo_tris, '#ffaa1e', '#fff0a6') if halo_tris else None
+    return o, halo
 
 
 def build():

@@ -1,4 +1,4 @@
-import { CylinderGeometry, Group, Matrix4, Mesh, MeshLambertMaterial, Ray, Scene, Sphere, Vector3, type Material } from 'three';
+import { CylinderGeometry, Group, Matrix4, Mesh, MeshLambertMaterial, Ray, Scene, Sphere, Vector3, type Material, type WebGLRenderer } from 'three';
 import type { Capsule } from 'three/addons/math/Capsule.js';
 import type { Octree } from 'three/addons/math/Octree.js';
 import { CLOUD_Y, DECK_Y, LOOKOUT_Y, VOID_ORIGIN } from '../core/config';
@@ -7,8 +7,10 @@ import type { Tier } from '../core/quality';
 import { Actor } from './actor';
 import { buildStage, type Anchor, type Materials, type ModelName, type Stage } from './assets';
 import { Clouds } from './clouds';
+import { Impostors } from './impostors';
 import type { Sky } from './sky';
 import { lightSpill } from './spill';
+import type { Casters } from './instances';
 import type { CloudMaps } from './textures';
 
 export type Region = 'ground' | 'tower' | 'lookout' | 'void';
@@ -43,9 +45,11 @@ export class World {
   private readonly down = new Vector3(0, -1, 0);
   private readonly seen: View = { position: new Vector3(), forward: new Vector3(), halfAngle: 0 };
   private seenReach = 0;
+  /** 圣地远景树的贴片，所有树种合成一次绘制。 */
+  private readonly cards: Impostors;
   private shadowDirty = true;
 
-  constructor(scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, materials: Materials, private readonly tier: Tier, maps: CloudMaps) {
+  constructor(private readonly scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, private readonly materials: Materials, private readonly tier: Tier, maps: CloudMaps, renderer: WebGLRenderer) {
     this.stages = {
       lookout: buildStage(models.lookout, new Vector3(0, LOOKOUT_Y, 0), materials),
       tower: buildStage(models.tower, new Vector3(), materials),
@@ -53,9 +57,16 @@ export class World {
       timechamber: buildStage(models.timechamber, VOID_ORIGIN, materials),
     };
     const { lookout, tower, sanctuary, timechamber } = this.stages;
+    if (!tier.surface) lookout.simplify();
     this.anchors = Object.assign({}, ...Object.values(this.stages).map((s) => s.anchors));
     this.colliders = [lookout, tower, sanctuary, timechamber].map((s) => s.collider);
     this.clouds = new Clouds(maps, tier);
+    const wooded = sanctuary.fields.filter((f) => f.wantsCards);
+    this.cards = new Impostors(renderer, wooded.map(({ near }) => ({ name: near.name, geometry: near.geometry, material: near.material as Material })),
+      wooded.reduce((n, f) => n + f.count, 0), tier.msaa && !tier.post);
+    for (const f of wooded) f.useCards(this.cards, f.near.name);
+    sanctuary.root.add(this.cards.mesh);
+    sky.shoot(this.cards);
     for (const m of [models.korin, models.upa, models.kami]) materials.dress(m);
 
     const a = this.anchors;
@@ -117,6 +128,15 @@ export class World {
       group.add(cap);
     }
     return group;
+  }
+
+  /** 降档后按 tier 的新参数切换环境光、阴影、材质与低模。会触发着色器重编译，须在白闪遮住画面时调用。 */
+  restyle() {
+    this.sky.restyle(this.tier.shadow, this.tier.ibl);
+    this.materials.restyle(this.scene);
+    if (!this.tier.surface) this.stages.lookout.simplify();
+    this.sky.shoot(this.cards);
+    this.setRegion(this.region, true);
   }
 
   /** 阴影贴图占用的显存。 */
@@ -220,13 +240,13 @@ export class World {
     return cloud;
   }
 
-  /** 重新筛选可见实例。阴影需要重绘的那一帧放出全部实例，下一帧恢复裁剪。 */
+  /** 重新筛选可见实例。阴影需要重绘的那一帧另外放出投影范围内的全部实例，下一帧恢复裁剪。 */
   private cull(view: View) {
     const { seen, tier } = this;
     const stages = Object.values(this.stages).filter((s) => s.root.visible);
     if (this.shadowDirty) {
       this.shadowDirty = false;
-      for (const s of stages) for (const f of s.fields) f.showAll();
+      this.select(stages, view, this.sky.casters);
       this.sky.redrawShadow();
       this.seenReach = 0;
       return;
@@ -237,6 +257,12 @@ export class World {
     seen.forward.copy(view.forward);
     seen.halfAngle = view.halfAngle;
     this.seenReach = tier.reach;
-    for (const s of stages) for (const f of s.fields) f.update(view.position, view.forward, view.halfAngle, tier.reach);
+    this.select(stages, view, null);
+  }
+
+  private select(stages: Stage[], { position, forward, halfAngle }: View, casters: Casters | null) {
+    this.cards.begin();
+    for (const s of stages) for (const f of s.fields) f.update(position, forward, halfAngle, this.tier.reach, casters);
+    this.cards.commit();
   }
 }

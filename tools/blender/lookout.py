@@ -872,6 +872,10 @@ def build():
     body = b.build(ao=1.8)
     # 从地面仰望时替换整座神殿的远景模型
     far_look(body)
+    # Low 档的低模：这两块各是整块网格，不能按视野剔除，单眼原有 73k 与 38k 面
+    for o in body:
+        if o.name in ('lookout_plaster', 'lookout_gold'):
+            lod([o], o.name, .35)
     c.build()
     anchor('landing', 0, -54, 0)
     export('lookout.glb')

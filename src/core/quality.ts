@@ -49,6 +49,9 @@ export const BUDGET = {
 } as const;
 
 const KEY = 'dragon-ball.quality';
+/** 自动模式下，头显会话实测降到的档位。 */
+const LEARNED = 'dragon-ball.xr-learned';
+const NAMES: readonly TierName[] = ['high', 'medium', 'low'];
 
 export function detectTier(userAgent: string, mobile: boolean, gpu: string): TierName {
   if (!mobile) return 'high';
@@ -87,6 +90,11 @@ export class Quality {
     try { saved = localStorage.getItem(KEY); } catch { /* 隐私模式 */ }
     this.mode = [asked, saved].find((v): v is TierName | 'auto' => v === 'auto' || (!!v && v in TIERS)) ?? 'auto';
     this.tier = this.mode === 'auto' ? detectTier(navigator.userAgent, mobile, mobile ? probeGpu() : '') : this.mode;
+    if (this.mode === 'auto' && mobile) {
+      let learned: string | null = null;
+      try { learned = localStorage.getItem(LEARNED); } catch { /* 隐私模式 */ }
+      if (NAMES.indexOf(learned as TierName) > NAMES.indexOf(this.tier)) this.tier = learned as TierName;
+    }
     this.now = { ...TIERS[this.tier] };
     // 头显由 XR 会话直接画进系统缓冲（保留原生 MSAA 与注视点渲染），不走离屏后处理
     if (mobile) this.now.post = false;
@@ -97,36 +105,60 @@ export class Quality {
     }
   }
 
-  /** 保存选择；MSAA 等需重建上下文，由调用方刷新页面。 */
+  /** 保存选择；MSAA 等需重建上下文，由调用方刷新页面。重新选择时清掉头显学到的档位。 */
   static save(mode: string) {
-    try { localStorage.setItem(KEY, mode); } catch { /* 隐私模式 */ }
+    try { localStorage.setItem(KEY, mode); localStorage.removeItem(LEARNED); } catch { /* 隐私模式 */ }
+  }
+
+  /** 自动降档后，把画面内容（环境光、阴影、材质、积云、远景距离）整套换成某一档的参数。分辨率与抗锯齿不在此列。 */
+  content(name: TierName) {
+    const { shadow, ibl, surface, puffs, reach } = TIERS[name];
+    Object.assign(this.now, { shadow, ibl, surface, puffs, reach });
+  }
+
+  /** 起始档以下还能降到的档位，从高到低。 */
+  get below(): TierName[] {
+    return NAMES.slice(NAMES.indexOf(this.tier) + 1);
   }
 
   /**
-   * 自动降档后的画面大致相当于哪一档：清晰度、积云与远景距离都不高于某一档时才算到了那一档。
-   * 阴影、材质与抗锯齿在启动时固定，不随降档改变。头显不降分辨率，只比较内容。
+   * 当前画面实际达到的档位：每一项参数都不高于某一档，才算到了那一档。
+   * 头显里分辨率与 MSAA 在会话建立时固定，所以会话中途降档后通常仍是原档加「已降」说明。
    */
   actual(immersive = false): TierName {
-    const { now } = this, sharp = (t: Tier) => Math.min(devicePixelRatio, t.dpr) * t.web;
-    const names: TierName[] = ['high', 'medium', 'low'];
-    let found = this.tier;
-    for (const name of names.slice(names.indexOf(this.tier) + 1)) {
-      const t = TIERS[name];
-      if (now.puffs <= t.puffs && now.reach <= t.reach && (immersive || sharp(now) <= sharp(t))) found = name;
-    }
-    return found;
+    const { now } = this;
+    const sharp = (t: Tier) => (immersive ? t.scale : Math.min(devicePixelRatio, t.dpr) * t.web);
+    const met = (t: Tier) => now.puffs <= t.puffs && now.reach <= t.reach && now.shadow <= t.shadow && +now.ibl <= +t.ibl
+      && now.surface <= t.surface && +now.msaa <= +t.msaa && (immersive || +now.post <= +t.post) && sharp(now) <= sharp(t);
+    return this.below.filter((name) => met(TIERS[name])).at(-1) ?? this.tier;
   }
 
-  /** 如「High」，降档后为「High → Medium」。 */
+  /** 如「High」；降档后逐项列出真实变化，如「High（已降：环境光关、阴影关…）」。 */
   describe(immersive = false) {
-    const after = this.actual(immersive);
-    return after === this.tier ? this.now.label : `${this.now.label} → ${TIERS[after].label}`;
+    const { now } = this, from = TIERS[this.tier], label = TIERS[this.actual(immersive)].label;
+    const cut = [
+      !now.ibl && from.ibl && '环境光关',
+      now.shadow < from.shadow && (now.shadow ? `阴影 ${now.shadow}` : '阴影关'),
+      now.surface < from.surface && '简化材质',
+      now.puffs < from.puffs && `积云 ${Math.round(now.puffs * 100)}%`,
+      now.reach < from.reach && `远景 ${Math.round(now.reach * 100)}%`,
+      immersive ? now.scale < from.scale && `分辨率 ${now.scale}` : now.dpr < from.dpr && `像素比上限 ${now.dpr.toFixed(2)}`,
+    ].filter(Boolean);
+    return cut.length ? `${label}（已降：${cut.join('、')}）` : label;
   }
 
-  /** 减少画面内容（积云、远处植被），不影响清晰度。 */
-  thin() {
-    this.now.puffs = this.now.puffs * 0.6;
-    this.now.reach *= 0.7;
+  /** 头显会话降档后记住结果：分辨率与抗锯齿下次才能生效。玩家手动选定档位时不改。返回是否已记住。 */
+  remember(name: TierName) {
+    if (this.mode !== 'auto') return false;
+    try { localStorage.setItem(LEARNED, name); return true; } catch { return false; }
+  }
+
+  /** 建立头显会话之前调用：同一页面再次进入时，分辨率跟上已降到的内容档位。会话中途不改。 */
+  settleScale() {
+    for (const name of this.below) {
+      const t = TIERS[name];
+      if (this.now.shadow <= t.shadow && this.now.surface <= t.surface && this.now.puffs <= t.puffs) this.now.scale = Math.min(this.now.scale, t.scale);
+    }
   }
 }
 
@@ -142,8 +174,8 @@ export class Governor {
   private strikes = 0;
   private settle = 180;
 
-  /** @param onStep 每次降档之后调用 */
-  constructor(private readonly steps: readonly (() => void)[], private readonly onStep: () => void = () => undefined) {}
+  /** @param steps 每一步执行降档并返回给玩家看的说明 */
+  constructor(private readonly steps: readonly (() => string)[], private readonly onStep: (message: string) => void = () => undefined) {}
 
   start(hz: number) {
     this.period = 1000 / (hz || BUDGET.hz);
@@ -151,6 +183,7 @@ export class Governor {
     this.settle = 180;
   }
 
+  /** 头显刷新率确定后更新判断标准。 */
   rate(hz: number) {
     if (hz) this.period = 1000 / hz;
   }
@@ -170,8 +203,7 @@ export class Governor {
     this.strikes = this.late > this.count * 0.2 ? this.strikes + 1 : 0;
     this.count = this.late = 0;
     if (this.strikes < 2) return;
-    this.steps[this.level++]();
-    this.onStep();
+    this.onStep(this.steps[this.level++]());
     this.strikes = 0;
     this.settle = 120;
   }

@@ -1,4 +1,4 @@
-import { ArrayCamera, Mesh, PerspectiveCamera, SRGBColorSpace, Texture, Vector4, WebGLRenderTarget, type Material } from 'three';
+import { ArrayCamera, Mesh, PerspectiveCamera, SRGBColorSpace, Texture, UnsignedShort4444Type, Vector4, WebGLRenderTarget, type Material } from 'three';
 import type { Game } from '../game';
 import type { World } from '../world/world';
 import type { Engine } from './engine';
@@ -137,7 +137,8 @@ export class Bench {
     let bytes = this.world.shadowBytes;
     for (const t of seen) {
       const { width = 0, height = 0 } = (t.image ?? {}) as { width?: number; height?: number };
-      bytes += width * height * 4 * (t.generateMipmaps ? 4 / 3 : 1);
+      const texel = t.type === UnsignedShort4444Type ? 2 : 4;
+      bytes += width * height * texel * (t.generateMipmaps ? 4 / 3 : 1);
     }
     return bytes / 2 ** 20;
   }

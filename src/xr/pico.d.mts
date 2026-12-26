@@ -8,10 +8,12 @@ export interface XRState {
   menu: boolean;
   referenceSpaceType: 'local-floor' | 'local';
   eyeHeight: number;
-  /** 显式降级层级：手势 → 手柄 → 注视 → 头瞄 */
+  /** 优先级：手柄 → 手势 → 注视 / 头瞄（只能选中，不能移动） */
   inputMode: XRInputMode;
   source: 'head' | 'gaze' | 'controller' | 'select';
   handTracked: boolean;
+  /** 食指指向的世界射线；at 为最近一次有效的时刻（毫秒）。只在步行时更新。 */
+  handAim: { origin: Vector3; direction: Vector3; at: number };
   steer: number;
   thrust: number;
   lift: number;
@@ -59,9 +61,14 @@ export interface XROptions {
   entryParent?: HTMLElement;
   gloves?: { group: Group };
   quality: { scale: number; foveation: number };
-  watch(quality: unknown, apply: { foveation(k: number): void; frameRate(hz: number): void }): XRState['governor'];
+  watch(quality: unknown, apply: { foveation(k: number): void }): XRState['governor'];
   onAvailable?(button: HTMLButtonElement): void;
+  /** 选中前三个按钮后是否收起菜单。 */
   dismiss?(): boolean;
+  /** 正在步行：食指指向用来瞄准瞬移，不推进也不带动转身。 */
+  walking?(): boolean;
+  /** 右摇杆平滑转身；默认分段，每次 30°。 */
+  smoothTurn?(): boolean;
   enter?(): void;
   leave?(): void;
   release?(): void;

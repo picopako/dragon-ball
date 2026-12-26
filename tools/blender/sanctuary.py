@@ -9,67 +9,159 @@ import foliage
 from common import PI, TAU, Builder, anchor, drop, export, link_copy, reset
 
 
-def height(x, y):
+CRAGS = ((62, -46, 17, 12, 20), (84, -30, 22, 16, 30), (-66, -40, 15, 11, 15), (-92, -18, 24, 18, 26),
+         (120, 40, 30, 24, 40), (-130, 60, 34, 26, 44), (60, 140, 30, 24, 36))      # 岩崖：x, y, 半宽, 半深, 高
+BOULDERS = ((-13, -84, 1.5), (-15, -82, .8), (-3, -75, 1.1), (18, -96, 1.7), (20.5, -95, .9), (27, -78, 1.8), (-22, -95, 1.2), (30, -90, 1),
+            (8.6, -95.4, 1.35), (-9.5, -98.5, 1.7), (9.5, -102, 1.5))      # 末三块在起飞点两侧，背后有灌木
+SEG = 144                        # 地面极坐标网格的方位分段
+RADII = [0, 14, 24, 34, 45, 56, 68, 80] + [80 * 1.125 ** i for i in range(1, 31)]
+SOLID = 30                       # 前 30 圈（到 1067 m）参与碰撞；筋斗云最远飞到 900 m
+
+
+def ease(a, b, v):
+    t = min(1, max(0, (v - a) / (b - a)))        # b < a 时为递减
+    return t * t * (3 - 2 * t)
+
+
+def fbm(x, y, size, seed):
+    return noise.noise(Vector((x / size, y / size, seed))) + .45 * noise.noise(Vector((x / size * 2.8, y / size * 2.8, seed + 6)))
+
+
+def lay(x, y):
+    """不含崖脚的地形：塔底 70 m 内平坦，之外缓坡；340 m 起是连绵的山丘，挡住笔直的地平线。"""
     d = math.hypot(x, y)
-    k = min(1, max(0, (d - 70) / 260))
-    k = k * k * (3 - 2 * k)
-    n = noise.noise(Vector((x / 170, y / 170, 3))) + .45 * noise.noise(Vector((x / 60, y / 60, 9)))
-    far = min(1, max(0, (d - 900) / 900))
-    return k * (n * 20 + 5) + far * 26 * (1 + n)
+    n = fbm(x, y, 170, 3)
+    hills = ease(330, 620, d) * (1 - .55 * ease(1100, 1900, d)) * max(0, .42 + fbm(x, y, 260, 21)) * 92
+    return ease(70, 330, d) * (n * 20 + 5) + hills + ease(900, 1800, d) * 26 * (1 + n)
+
+
+def height(x, y):
+    """岩崖脚下堆起草坡，把石墩和草地接起来：只抬高已有的地面网格，不加面。"""
+    skirt = 0
+    for cx, cy, w, d, h in CRAGS:
+        q = math.hypot((x - cx) / (w + 4), (y - cy) / (d + 4))
+        if q < 2.1:
+            a = math.atan2(y - cy, x - cx)
+            skirt = max(skirt, h * (.30 + .12 * math.sin(a * 3 + cx)) * ease(2.1, .85, q))
+    return lay(x, y) + skirt
+
+
+def ground(x, y):
+    """地面网格上的实际高度：远处网格格距几十米，直接用 height() 摆树会悬空或埋住。"""
+    d, a = math.hypot(x, y), math.atan2(y, x) % TAU / TAU * SEG
+    j = min(len(RADII) - 2, max(k for k, r in enumerate(RADII) if r <= d))
+    i, u, v = int(a), a - int(a), (d - RADII[j]) / (RADII[j + 1] - RADII[j])
+    h = lambda r, s: height(r * math.cos(TAU * s / SEG), r * math.sin(TAU * s / SEG))
+    return (1 - v) * ((1 - u) * h(RADII[j], i) + u * h(RADII[j], i + 1)) + v * ((1 - u) * h(RADII[j + 1], i) + u * h(RADII[j + 1], i + 1))
+
+
+def trail(y):
+    """小径中线的 x。着色在运行时的地面材质里完成（src/world/assets.ts 的 TRAIL，两处须一致）。"""
+    s = abs(y)
+    return 3 * math.sin(s / 14) - math.copysign(1, y) * 30 * ease(70, 260, s) * math.sin(s / 60)
+
+
+def wood(x, y):
+    """林地密度 0..1：大片林团叠加小林隙。塔、营地、起飞航线与小径两侧留空。"""
+    d = math.hypot(x, y)
+    open_ = min(ease(34, 48, d), max(ease(24, 40, abs(x - 4)), ease(-118, -134, y), ease(-8, 6, y)))
+    if d < 430:
+        open_ = min(open_, ease(4, 10, abs(x - trail(y))))
+    return open_ * ease(.02, .34, fbm(x, y, 105, 7) + .08)
+
+
+def inside_crag(x, y):
+    return any(math.hypot((x - q[0]) / q[2], (y - q[1]) / q[3]) < 1.15 for q in CRAGS)
 
 
 def terrain(b, c):
     """极坐标网格：近处细、远处粗。"""
-    radii = [0, 14, 28, 45, 62, 80] + [80 * 1.19 ** i for i in range(1, 22)]
-    seg = 96
     v = [(0, 0, 0)]
-    for r in radii[1:]:
-        for i in range(seg):
-            a = TAU * i / seg
-            v.append((r * math.cos(a), r * math.sin(a), height(r * math.cos(a), r * math.sin(a))))
-    f = [(0, 1 + i, 1 + (i + 1) % seg) for i in range(seg)]
-    for j in range(len(radii) - 2):
-        for i in range(seg):
-            n = (i + 1) % seg
-            p, q = 1 + j * seg, 1 + (j + 1) * seg
+    for r in RADII[1:]:
+        for i in range(SEG):
+            x, y = r * math.cos(TAU * i / SEG), r * math.sin(TAU * i / SEG)
+            v.append((x, y, height(x, y)))
+    f = [(0, 1 + i, 1 + (i + 1) % SEG) for i in range(SEG)]
+    for j in range(len(RADII) - 2):
+        for i in range(SEG):
+            n = (i + 1) % SEG
+            p, q = 1 + j * SEG, 1 + (j + 1) * SEG
             f.append((p + i, q + i, q + n, p + n))
 
     def color(p):
-        n = noise.noise(Vector((p.x / 38, p.y / 38, 1))) * .5 + .5
-        m = noise.noise(Vector((p.x / 9, p.y / 9, 5))) * .5 + .5
-        g = [.30 + .26 * n + .10 * m, .50 + .18 * n + .08 * m, .13 + .08 * n]
-        d = math.hypot(p.x, p.y)
-        path = max(0, 1 - abs(p.x + 3 * math.sin(p.y / 14)) / 5) * (p.y < -8) * max(0, 1 + p.y / 130)
-        near = max(0, 1 - max(0, d - 13) / 12, 1 - math.hypot(p.x - 7, p.y + 82) / 11)
-        k = min(1, max(path, near) * 1.3)
-        return tuple(a * (1 - k) + s * k for a, s in zip(g, (.95, .66, .42)))
+        n = ease(-.55, .55, fbm(p.x, p.y, 64, 1))               # 嫩黄绿与青绿成片交替
+        m = noise.noise(Vector((p.x / 15, p.y / 15, 5)))
+        g = Vector((.27, .50, .13)).lerp(Vector((.60, .72, .20)), n) * (1 + .10 * m)
+        g = g.lerp(Vector((.15, .30, .085)), .72 * wood(p.x, p.y))   # 林下阴影
+        near = max(0, 1 - max(0, math.hypot(p.x, p.y) - 13) / 10, 1 - math.hypot(p.x - 7, p.y + 82) / 11)
+        return tuple(g.lerp(Vector((.95, .66, .42)), min(1, near * 1.3)))
 
     b.add('ground', v, f, color)
-    keep = 1 + 13 * seg                      # 碰撞只需可飞行范围
+    keep = 1 + (SOLID - 1) * SEG
     c.add('COL', v[:keep], [q for q in f if max(q) < keep])
 
 
-def clear(x, y):
-    """塔、营地与起飞航线附近不长树。"""
-    return math.hypot(x, y) < 40 or (abs(x - 4) < 34 and -128 < y < 0)
-
-
 def forest():
+    """成簇的树林：林团中间高大密集，边缘矮小并接灌木，林间是空地。340 m 外改用整丛的树。"""
     rnd = random.Random(4)
-    pine, oak = foliage.conifer(), foliage.tree()
-    foliage.conifer('LOD1_pine', False)
+    kinds = {'oak': foliage.tree(), 'elm': foliage.tree('elm', seed=2, shape='elm'), 'poplar': foliage.tree('poplar', seed=3, shape='poplar'),
+             'pine': foliage.conifer(), 'bush': foliage.shrub('bush', 24, .5), 'grove': foliage.grove()}
     foliage.tree('LOD1_oak', False)
-    n = 0
-    while n < 560:
-        a, d = rnd.uniform(0, TAU), 44 + 620 * rnd.random() ** 1.3
-        x, y = d * math.cos(a), d * math.sin(a)
-        if clear(x, y) or noise.noise(Vector((x / 90, y / 90, 7))) < -.12:
-            continue
-        link_copy(pine if rnd.random() < .22 else oak, x, y, height(x, y), rnd.uniform(0, TAU), rnd.uniform(.8, 1.6))
-        n += 1
+    foliage.tree('LOD1_elm', False, seed=2, shape='elm')
+    foliage.tree('LOD1_poplar', False, seed=3, shape='poplar')
+    foliage.conifer('LOD1_pine', False)
+    foliage.shrub('LOD1_bush', 7, .85, 3)
+    taken = {}
+
+    def free(x, y, gap):
+        i, j = int(x // 30), int(y // 30)
+        if any(math.hypot(x - u, y - w) < max(gap, g) for p in (-1, 0, 1) for q in (-1, 0, 1) for u, w, g in taken.get((i + p, j + q), ())):
+            return False
+        taken.setdefault((i, j), []).append((x, y, gap))
+        return True
+
+    def put(kind, x, y, k):
+        link_copy(kinds[kind], x, y, ground(x, y) - (1.6 * k if kind == 'grove' else .05), rnd.uniform(0, TAU), k)
+
+    count = dict.fromkeys(kinds, 0)
     for x, y, k in ((-24, -72, 1.05), (-33, -86, 1.3), (38, -70, 1.1)):     # 营地两侧的近景大树
-        link_copy(oak, x, y, height(x, y), x, k)
-    drop(pine + oak)
+        put('oak', x, y, k)
+        free(x, y, 6)
+    for _ in range(16000):
+        a, d = rnd.uniform(0, TAU), 340 * math.sqrt(rnd.uniform(.012, 1))
+        x, y = d * math.cos(a), d * math.sin(a)
+        w = wood(x, y)
+        if w < .12 or inside_crag(x, y):
+            continue
+        edge = w < .5
+        if rnd.random() < (.55 if edge else .16):
+            if free(x, y, 2.4 + d / 90):
+                put('bush', x, y, rnd.uniform(.9, 2.0))
+                count['bush'] += 1
+            continue
+        if not free(x, y, (4.6 if w > .8 else 5.8) + d / 42):
+            continue
+        dry = noise.noise(Vector((x / 80, y / 80, 33)))           # 同一片林子以一两种树为主
+        r = rnd.random()
+        kind = ('pine' if r < .7 else 'poplar') if dry > .3 else ('elm' if r < .6 else 'oak') if dry < -.12 else ('oak' if r < .72 else 'poplar' if r < .86 else 'elm')
+        put(kind, x, y, (rnd.uniform(.6, .95) if edge else rnd.uniform(.9, 1.45)) * (1 + d / 1500))
+        count[kind] += 1
+    for _ in range(26000):
+        a, d = rnd.uniform(0, TAU), rnd.uniform(345, 1250)
+        x, y = d * math.cos(a), d * math.sin(a)
+        if wood(x, y) > .22 and free(x, y, 12.5 + d / 110):
+            put('grove', x, y, rnd.uniform(.85, 1.35) * (1 + d / 2400))
+            count['grove'] += 1
+    sedge = foliage.tuft('sedge', width=.85, height=.6, n=4, tint=(.95, 1.3, .85))
+    for _ in range(7000):                            # 林下的深绿草丛
+        a, d = rnd.uniform(0, TAU), 300 * math.sqrt(rnd.uniform(.015, 1))
+        x, y = d * math.cos(a), d * math.sin(a)
+        if wood(x, y) > .25 and not inside_crag(x, y) and noise.noise(Vector((x / 9, y / 9, 41))) > .05:
+            link_copy(sedge, x, y, ground(x, y) - .05, rnd.uniform(0, TAU), rnd.uniform(.7, 1.5))
+    drop(sedge)
+    print('[forest]', count)
+    for o in kinds.values():
+        drop(o)
 
 
 UPA = (3.5, -95)                 # 乌帕站在起飞点右前方，出发时正好在画面里
@@ -78,28 +170,53 @@ UPA = (3.5, -95)                 # 乌帕站在起飞点右前方，出发时正
 def meadow():
     """起飞点附近的草簇与野花，远处交给地面贴图。"""
     rnd = random.Random(12)
-    grass = foliage.tuft('tuft', width=.75, height=.55, tint=(.95, 1.02, .75))
+    grass = foliage.tuft('tuft', width=.75, height=.55, tint=(1.5, 1.5, 1.0))
     flower = foliage.tuft('flower', 'flower', .95, .85, 2)
-    bush = foliage.shrub('bush', 24, .5)
+    bush = foliage.shrub('thicket', 24, .5)
     n = 0
-    while n < 3400:
-        a, d = rnd.uniform(0, TAU), 62 * rnd.random() ** .72
+    while n < 4200:
+        a, d = rnd.uniform(0, TAU), 70 * rnd.random() ** .72
         x, y = 2 + d * math.cos(a), -84 + d * math.sin(a)
-        if math.hypot(x, y) < 17 or math.hypot(x - 7, y + 82) < 4.5 or noise.noise(Vector((x / 7, y / 7, 2))) < -.28:
+        if math.hypot(x, y) < 17 or math.hypot(x - 7, y + 82) < 4.5 or noise.noise(Vector((x / 7, y / 7, 2))) < -.28 or abs(x - trail(y)) < 1.9:
             continue
         patch = noise.noise(Vector((x / 11, y / 11, 5)))
         kind, rot, k = flower if patch > .04 and rnd.random() < .5 else grass, rnd.uniform(0, TAU), rnd.uniform(.65, 1.3)
         n += 1
         if math.hypot(x - UPA[0], y - UPA[1]) > 1.5:     # 脚边留空；先抽完随机数，其余草的位置不变
-            link_copy(kind, x, y, height(x, y) - .03, rot, k)
+            link_copy(kind, x, y, ground(x, y) - .03, rot, k)
+    n = 0
+    while n < 2600:                                  # 营地之外的空地：一片一片的草与花，不进树林
+        a, d = rnd.uniform(0, TAU), 230 * math.sqrt(rnd.random())
+        x, y = d * math.cos(a), d * math.sin(a)
+        patch = fbm(x, y, 26, 14)
+        if d < 20 or math.hypot(x - 2, y + 84) < 70 or patch < .12 or wood(x, y) > .3 or abs(x - trail(y)) < 2.2 or inside_crag(x, y):
+            continue
+        n += 1
+        link_copy(flower if patch > .34 and rnd.random() < .5 else grass, x, y, ground(x, y) - .03, rnd.uniform(0, TAU), rnd.uniform(.7, 1.4))
     for x, y, k in ((-15, -91, 1.1), (-17, -88, .8), (15.5, -94, 1.2), (18, -92.5, .9), (25, -85, 1.3), (-26, -80, 1.2)):
         link_copy(bush, x, y, height(x, y) - .1, x, k)
-    drop(grass + flower + bush)
+    reed, puff = foliage.reed(), foliage.dandelion()
+    tall = [(-3.6, -91.5, 7), (-6.2, -96.5, 9), (-4.2, -101, 8), (7.6, -92.2, 8), (6.6, -100.4, 8)]       # 起飞点四周的近景框
+    tall += [(x, y, 3) for x, y, r in BOULDERS] + [(rnd.uniform(-34, 34), rnd.uniform(-118, -52), 3) for _ in range(26)]
+    for x, y, m in tall:
+        for i in range(m):
+            a, d = i * 2.39996, .55 * math.sqrt(i) + (1.5 if m == 3 else 0)
+            u, w = x + d * math.cos(a), y + d * math.sin(a)
+            if abs(u - trail(w)) > 2.1 and math.hypot(u - UPA[0], w - UPA[1]) > 1.6:
+                link_copy(reed, u, w, ground(u, w) - .03, rnd.uniform(0, TAU), rnd.uniform(.75, 1.25) * (1.45 if m > 3 else 1))
+    for x, y in ((-4.6, -93.4), (-3.9, -98.2), (-7.4, -93.0), (6.0, -91.2), (8.8, -98.0), (-9, -89), (11, -91), (-6, -85), (9, -72), (-12, -78), (-5.4, -103), (5.2, -103)):
+        for i in range(3):
+            u, w = x + rnd.uniform(-.9, .9), y + rnd.uniform(-.9, .9)
+            link_copy(puff, u, w, ground(u, w), rnd.uniform(0, TAU), rnd.uniform(.8, 1.25))
+    for x, y, r in BOULDERS[-3:]:                    # 大石背后压着灌木
+        link_copy(bush, x + r * 1.25, y + r * .5, ground(x, y) - .15, x, r * .62)
+        link_copy(bush, x - r * .5, y + r * 1.2, ground(x, y) - .15, y, r * .5)
+    drop(grass + flower + bush + reed + puff)
 
 
 def crag(b, c, x, y, w, d, h, seed, seg=40, rows=12):
     """层状岩崖：侧壁沿噪声进退，顶上铺草。"""
-    base = height(x, y) - 2
+    base = lay(x, y) - 2
     prof = []
     for j in range(rows + 1):
         t = j / rows
@@ -140,10 +257,9 @@ def boulder(b, x, y, r, seed):
 
 
 def rocks(b, c):
-    for k, (x, y, w, d, h) in enumerate(((62, -46, 17, 12, 20), (84, -30, 22, 16, 30), (-66, -40, 15, 11, 15), (-92, -18, 24, 18, 26),
-                                         (120, 40, 30, 24, 40), (-130, 60, 34, 26, 44), (60, 140, 30, 24, 36))):
+    for k, (x, y, w, d, h) in enumerate(CRAGS):
         crag(b, c, x, y, w, d, h, k * 3.7)
-    for k, (x, y, r) in enumerate(((-13, -84, 1.5), (-15, -82, .8), (-3, -75, 1.1), (18, -96, 1.7), (20.5, -95, .9), (27, -78, 1.8), (-22, -95, 1.2), (30, -90, 1))):
+    for k, (x, y, r) in enumerate(BOULDERS):
         boulder(b, x, y, r, k * 2.3)
 
 

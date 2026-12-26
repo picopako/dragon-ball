@@ -1,8 +1,9 @@
 // 移植并增强自 starflight/xr/controller.mjs，改动处见 README「参考」。
 // WebXR exposes poses and buttons, but no universal "held" flag.
-// Supports explicit fallback: when hands are actively tracked, a stationary
-// controller on a desk will not steal input; when no hands are tracked, a
-// tracked controller activates immediately so the laser ray is visible right away.
+// Controllers outrank hands. A newly tracked controller is ready at once, and stays
+// the pointer for 3.5 s after its last movement or press, so releasing a button can
+// never hand over in the same frame. While hands are tracked too, an idle controller
+// (on a desk) then gives way, whatever its height.
 export function isController(s) {
   return s.targetRayMode === 'tracked-pointer' && !s.hand && (s.gamepad || s.gripSpace)
     && !s.profiles?.some(p => p.includes('hand-select') || p.includes('hand-track'))
@@ -12,7 +13,7 @@ export function controllerMode() {
   const tracks = new Map()
   let owner = null
   function reset() { tracks.clear(); owner = null }
-  function sample(now, frame, ref, sources, select = null, viewer = null, squeeze = null, preferHands = false) {
+  function sample(now, frame, ref, sources, select = null, viewer = null, squeeze = null, hands = false) {
     const active = []
     for (const s of tracks.keys()) if (!sources.includes(s)) tracks.delete(s)
     for (const s of sources) {
@@ -24,16 +25,14 @@ export function controllerMode() {
       let t = tracks.get(s)
       const firstSeen = !t
       if (!t) {
-        // When no hands are tracked, treat a newly tracked controller as immediately ready
-        // so the user sees their laser pointer upon entering XR without having to wave it.
-        t = { p, q, last: preferHands ? -Infinity : now }
+        t = { p, q, last: now }
         tracks.set(s, t)
       }
       const d = Math.hypot(p.x - t.p.x, p.y - t.p.y, p.z - t.p.z)
       const angle = Math.abs(q.x * t.q.x + q.y * t.q.y + q.z * t.q.z + q.w * t.q.w)
       // A steady hand aiming a controller is not a switch to gaze.
       const raised = viewer && p.y > viewer.y - .55 && Math.hypot(p.x - viewer.x, p.z - viewer.z) > .08
-      const held = now - t.last < 3500 || (s === owner && raised && !preferHands)
+      const held = now - t.last < 3500 || (s === owner && raised && !hands)
       const moved = held ? d > .008 || angle < .9998 : d > .035 || angle < .996
       const buttons = s.gamepad?.buttons || [], axes = s.gamepad?.axes || []
       const pressed = s === select || s === squeeze || buttons.some(b => b.pressed || b.value > .15)
@@ -43,9 +42,7 @@ export function controllerMode() {
         t.p = p
         t.q = q
       }
-      // If hand tracking is active, only explicit controller button/stick engagement takes over.
-      const allow = preferHands ? engaged : (firstSeen || held || moved || engaged)
-      if (allow) {
+      if (firstSeen || held || moved || engaged) {
         const priority = buttons[0]?.pressed || s === select ? 6
           : buttons[1]?.pressed || s === squeeze ? 5
           : buttons[5]?.pressed ? 4
