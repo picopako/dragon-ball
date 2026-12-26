@@ -17,6 +17,12 @@ async function boot() {
   const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
   const input = new Input(canvas);
   const hud = new Hud(document.querySelector<HTMLElement>('#hud')!, input);
+  // 尽早检测 WebXR，不等待 20MB 模型下载完成才改变头显文案
+  if (window.isSecureContext && navigator.xr) {
+    navigator.xr.isSessionSupported('immersive-vr').then((ok) => {
+      if (ok) hud.xrDetected();
+    }).catch(() => undefined);
+  }
   try {
     const engine = new Engine(canvas, new Quality(MOBILE));
     const tier = engine.quality.now;
@@ -28,7 +34,15 @@ async function boot() {
     const nimbus = new Nimbus(models.nimbus, new Actor(models.goku, 1.6, 0, 4), world);
     engine.scene.add(nimbus.root, nimbus.trail.mesh);
     const game = new Game(engine, world, nimbus, input, hud);
-    const xr = (game.xr = new Immersive(engine, input, hud, () => game.enterXR(), () => game.leaveXR()));
+    const xr = (game.xr = new Immersive(
+      engine, world, input, hud,
+      () => game.enterXR(),
+      () => game.leaveXR(),
+      (choice) => game.chooseXRMode(choice),
+      () => game.triggerPortal(),
+      () => input.trigger(game.mode === 'ascent' ? 'skip' : 'stats'),
+    ));
+    hud.onEnterXR = () => xr.state.enter();
     engine.onXRFrame = (ms, busy) => xr.watch(ms, busy);
     hud.tier(engine.quality.mode, tier.label, (mode) => {
       Quality.save(mode);

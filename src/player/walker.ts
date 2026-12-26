@@ -17,6 +17,8 @@ export class Walker {
   grounded = false;
   /** 重力倍率。精神时间屋里更沉重，走得慢、跳得低。 */
   heavy = false;
+  /** 眼高（米）；桌面与 local 模式默认 1.6，local-floor 全空间同步真实身高与下蹲。 */
+  eyeHeight = EYE;
   private readonly body = new Capsule(new Vector3(), new Vector3(0, 1, 0), RADIUS);
   private bob = 0;
   private bobAmount = 0;
@@ -38,7 +40,7 @@ export class Walker {
 
   eye(out: Vector3) {
     out.copy(this.body.start);
-    out.y += EYE - RADIUS + Math.sin(this.bob * 2) * 0.035 * this.bobAmount;
+    out.y += this.eyeHeight - RADIUS + Math.sin(this.bob * 2) * 0.035 * this.bobAmount;
     return out;
   }
 

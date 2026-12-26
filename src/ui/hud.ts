@@ -17,6 +17,8 @@ const TIER_OPTIONS = '<option value="auto">自动</option><option value="high">H
 /** 所有 DOM 界面：开场、目标、按键提示、对话、穿云白闪。 */
 export class Hud {
   onStart: () => void = () => undefined;
+  /** 支持 WebXR 的设备上点击主按钮「筋斗云！」优先进入全空间会话，不再误锁鼠标。 */
+  onEnterXR: (() => void) | null = null;
   /** 关闭暂停面板时调用。 */
   onResume: () => void = () => undefined;
   private readonly el: Record<string, HTMLElement> = {};
@@ -27,15 +29,26 @@ export class Hud {
   showStats = DEBUG || new URLSearchParams(location.search).has('stats');
   statsText = '';
 
+  private readonly root: HTMLElement;
+  private xrBtn: HTMLButtonElement | null = null;
+  private xrLoadingBtn: HTMLButtonElement | null = null;
+  private xrReady = false;
+  private assetsReady = false;
+
   constructor(root: HTMLElement, private readonly input: Input) {
+    this.root = root;
     root.innerHTML = `
       <div data-el="mist" class="mist"></div>
       <section data-el="title" class="title">
         <p class="kicker">圣地卡林 · 云海之上</p>
         <h1>天神殿</h1>
         <p class="lede">乘筋斗云沿卡林塔直上云霄，落在神殿广场，推开精神与时间的房子。</p>
-        <button data-el="start" class="start" disabled><span data-el="startLabel">正在召唤筋斗云 0%</span></button>
-        <p class="note">${TOUCH ? '建议使用桌面端键鼠体验；当前已切换为触屏简化画质。' : '键鼠操作 · 点击后将锁定鼠标，按 Esc 释放'}</p>
+        <div class="cta-row">
+          <div data-el="xrPrimary" class="xr-primary"></div>
+          <button data-el="start" class="start" disabled><span data-el="startLabel">正在召唤筋斗云 0%</span></button>
+          <button data-el="desktopStart" class="secondary-start" hidden>桌面窗口预览</button>
+        </div>
+        <p data-el="note" class="note">${TOUCH ? '支持触屏与头显全空间体验；当前已切换为触屏简化画质。' : '桌面浏览器使用键鼠操作，头显浏览器支持全空间手势 / 手柄 / 注视'}</p>
         <label class="tier">画质 <select data-el="tier">
           ${TIER_OPTIONS}
         </select><span data-el="tierNow"></span></label>
@@ -58,7 +71,12 @@ export class Hud {
       </div></div>
       <pre data-el="stats" class="stats" ${this.showStats ? '' : 'hidden'}></pre>`;
     root.querySelectorAll<HTMLElement>('[data-el]').forEach((e) => (this.el[e.dataset.el!] = e));
-    this.el.start.addEventListener('click', () => this.onStart());
+    // 支持 XR 的设备上点击主按钮「筋斗云！」优先进入全空间，避免误锁鼠标
+    this.el.start.addEventListener('click', () => {
+      if (this.xrReady && this.onEnterXR) this.onEnterXR();
+      else this.onStart();
+    });
+    this.el.desktopStart.addEventListener('click', () => this.onStart());
     this.el.resume.addEventListener('click', () => this.onResume());
     this.el.pause.addEventListener('click', (e) => { if (e.target === this.el.pause) this.onResume(); }); // 点面板以外也继续
     this.el.prompt.addEventListener('click', () => input.trigger('interact'));
@@ -97,6 +115,42 @@ export class Hud {
     return this.el.xr;
   }
 
+  /** 启动阶段（19.9 MB 资源加载期）立即呈现可见的全空间入口按钮与说明。 */
+  xrDetected() {
+    this.xrReady = true;
+    this.el.note.textContent = '检测到全空间头显：支持手势、手柄与注视交互，加载完成后点击即可进入全空间';
+    if (!this.xrBtn && !this.xrLoadingBtn) {
+      const placeholder = document.createElement('button');
+      placeholder.type = 'button';
+      placeholder.className = 'pico-enter pico-enter-loading';
+      placeholder.disabled = true;
+      placeholder.textContent = '进入全空间（加载中 0%）';
+      this.xrLoadingBtn = placeholder;
+      this.el.xrPrimary.append(placeholder);
+    }
+  }
+
+  /** 把真正的进入全空间按钮放在主操作区（标题页显眼位置），开始 2D 预览后保留在右上浮层。 */
+  xrAvailable(button: HTMLButtonElement) {
+    this.xrLoadingBtn?.remove();
+    this.xrLoadingBtn = null;
+    this.xrBtn = button;
+    this.xrReady = true;
+    this.el.note.textContent = '全空间已就绪：手势（捏合/翻掌）→ 手柄（摇杆/扳机/侧键瞬移）→ 注视停留 1 秒';
+    if (!this.el.title.classList.contains('gone')) {
+      this.el.xrPrimary.append(button);
+      if (this.assetsReady) this.el.desktopStart.hidden = false;
+    } else {
+      this.el.xr.append(button);
+    }
+    if (this.assetsReady) button.focus();
+  }
+
+  /** 进入全空间后隐藏 2D DOM 界面（参照 starflight），退出后恢复。 */
+  setImmersive(active: boolean) {
+    this.root.hidden = active;
+  }
+
   /** 显示当前画质；抗锯齿与阴影在启动时确定，因此切换后刷新页面。 */
   tier(mode: string, label: string, onChange: (mode: string) => void) {
     const select = this.el.tier as HTMLSelectElement;
@@ -125,13 +179,18 @@ export class Hud {
   }
 
   progress(ratio: number) {
-    this.el.startLabel.textContent = `正在召唤筋斗云 ${Math.round(ratio * 100)}%`;
+    const pct = Math.round(ratio * 100);
+    this.el.startLabel.textContent = `正在召唤筋斗云 ${pct}%`;
+    if (this.xrLoadingBtn) this.xrLoadingBtn.textContent = `进入全空间（加载中 ${pct}%）`;
   }
 
   ready() {
+    this.assetsReady = true;
     (this.el.start as HTMLButtonElement).disabled = false;
     this.el.startLabel.textContent = '筋斗云！';
-    this.el.start.focus();
+    if (this.xrReady) this.el.desktopStart.hidden = false;
+    if (this.xrBtn) this.xrBtn.focus();
+    else this.el.start.focus();
   }
 
   fail(message: string) {
@@ -140,6 +199,8 @@ export class Hud {
 
   begin() {
     this.el.title.classList.add('gone');
+    this.el.desktopStart.hidden = true;
+    if (this.xrBtn) this.el.xr.append(this.xrBtn);
     (this.el.start as HTMLButtonElement).disabled = true;
     for (const k of ['goals', 'meter', 'keys', 'pad']) if (this.el[k]) this.el[k].hidden = false;
   }
