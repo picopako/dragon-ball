@@ -75,6 +75,7 @@ export class Walker {
       this.grounded = false;
     }
 
+    const walked = this.grounded;
     const h = dt / STEPS;
     const gravity = this.heavy ? 28 : 19;
     const idle = this.grounded && !x && !y && Math.hypot(this.velocity.x, this.velocity.z) < 0.15;
@@ -86,6 +87,8 @@ export class Walker {
         floor = Math.max(floor, this.world.pushCapsule(this.body, this.velocity));
       }
       this.grounded = floor > 0.5;
+      // 走上 31° 的台阶后会带着向上的速度冲出台沿，不清掉会腾空约 0.13 m，头显里就是颠一下
+      if (walked && !this.grounded && this.velocity.y > 0) this.velocity.y = 0;
     }
     const moving = this.grounded && !input.drive ? Math.hypot(this.velocity.x, this.velocity.z) : 0;
     this.bob += moving * dt * 1.15;

@@ -1,6 +1,6 @@
 // 全空间完整流程与降级链测试：用 iwer 模拟头显、手柄、手势与纯注视/头瞄，
-// 覆盖：进入全空间(local-floor)、6DoF 真实走动与下蹲、手柄射线选中/摇杆/侧键瞬移、
-// 手势优先/捏合点击/掌心菜单、注视停留选中与地面瞬移、降级链与退出恢复。
+// 覆盖：进入全空间(local-floor)、6DoF 真实走动与下蹲、手柄摇杆/分段转身/扳机抛物线瞬移、站姿与坐姿上两组台阶、
+// 手势指地瞬移/捏合选中/掌心菜单、注视只选中不移动、输入优先级、头显降档到底不降刷新率、退出恢复。
 // 用法: npm run build && npm run test:xr      只验证模拟器逻辑，不能代替头显真机验收。
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -149,26 +149,98 @@ try {
   b = await at();
   check('手柄左摇杆向前走', a[2] - b[2] > 1.8 && Math.abs(b[0] - a[0]) < 0.6, `前进 ${(a[2] - b[2]).toFixed(2)} m`);
 
-  const y0 = await run(() => window.__game.game.walker.yaw);
+  const yaw = () => run(() => window.__game.game.walker.yaw);
+  let y0 = await yaw();
+  await hold('right', 'stick', [1, 0], 700); // 推住 0.7 秒也只转一次
+  const snap = (await yaw()) - y0;
+  await hold('right', 'stick', [-1, 0], 200);
+  check('右摇杆默认分段转身 30°，推住只转一次', Math.abs(snap + Math.PI / 6) < 0.02 && Math.abs((await yaw()) - y0) < 0.02, `${((snap * 180) / Math.PI).toFixed(1)}°，再反推回到 ${((((await yaw()) - y0) * 180) / Math.PI).toFixed(1)}°`);
+  await run(() => { window.__game.xr.smoothTurn = true; });
+  y0 = await yaw();
   await hold('right', 'stick', [1, 0], 600);
-  const turned = (await run(() => window.__game.game.walker.yaw)) - y0;
-  check('手柄右摇杆向右转身', turned < -0.15 && turned > -1.4, `${turned.toFixed(2)} rad`);
+  const smooth = (await yaw()) - y0;
+  await run(() => { window.__game.xr.smoothTurn = false; });
+  check('平滑转身选项生效', smooth < -0.15 && smooth > -1.4, `${smooth.toFixed(2)} rad`);
 
-  // 手柄侧键（squeeze）瞄准地面瞬移
+  // 行走方向跟头，不跟手柄：手柄歪向右 60°，仍应笔直向前
   await run(() => {
-    const { game } = window.__game;
-    game.walker.teleport({ x: 0, y: 600, z: 36 }, 0);
-    // 右手柄向下俯角约 22° 指向前方神殿广场地面
-    const q = new Float32Array([-Math.sin(0.19), 0, 0, Math.cos(0.19)]);
-    window.__device.controllers.right.position.set(0.2, 1.35, -0.35);
-    window.__device.controllers.right.quaternion.set(q[0], q[1], q[2], q[3]);
+    window.__game.game.walker.teleport({ x: 0, y: 601.2, z: 40 }, 0);
+    for (const c of Object.values(window.__device.controllers)) c.quaternion.set(0, -Math.sin(Math.PI / 6), 0, Math.cos(Math.PI / 6));
   });
-  await pause(300);
+  await pause(250);
   a = await at();
-  await hold('right', 'squeeze', 1, 350);
+  await hold('left', 'stick', [0, -1], 600);
   b = await at();
-  const tpDist = Math.hypot(b[0] - a[0], b[2] - a[2]);
-  check('手柄侧键地面瞬移移动', tpDist > 1.8, `瞬移距离 ${tpDist.toFixed(2)} m`);
+  check('手柄歪着时左摇杆仍朝面前走', a[2] - b[2] > 1.2 && Math.abs(b[0] - a[0]) < 0.3, `前进 ${(a[2] - b[2]).toFixed(2)} m，横偏 ${(b[0] - a[0]).toFixed(2)} m`);
+
+  // 台阶：外圈 600 → 601.2（脚在 z=49），主殿 601.2 → 602.4（脚在 z=-9）。人站在离脚 2 m 处
+  const STAIRS = [['外圈台阶', 51, 600, 601.2], ['主殿台阶', -7, 601.2, 602.4]];
+  const stand = (z, y, head, pitch) => run(([z, y, head, pitch]) => {
+    const device = window.__device, { game } = window.__game;
+    device.position.set(0, head, 0);
+    device.quaternion.set(0, 0, 0, 1);
+    const q = [Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)];
+    device.controllers.right.position.set(0.2, head - 0.3, -0.35);
+    device.controllers.right.quaternion.set(...q);
+    game.walker.teleport({ x: 0, y, z }, 0);
+  }, [z, y, head, (pitch * Math.PI) / 180]);
+  for (const [name, z, low, high] of STAIRS) {
+    for (const [pose, head] of [['站姿眼高 1.6 m', 1.6], ['坐姿眼高 1.15 m', 1.15]]) {
+      const got = [];
+      for (const pitch of [-15, 0, 15]) { // 压低、放平、抬高手柄都要能上去
+        await stand(z, low, head, pitch);
+        await pause(250);
+        a = await at();
+        await hold('right', 'trigger', 1, 200);
+        await pause(250);
+        b = await at();
+        got.push({ pitch, rise: b[1] - a[1], ahead: a[2] - b[2] });
+      }
+      check(`${name}：${pose}，扳机瞬移上台面`, got.every((g) => Math.abs(g.rise - (high - low)) < 0.05 && g.ahead > 2 && g.ahead < 12),
+        got.map((g) => `俯仰 ${g.pitch}° 升高 ${g.rise.toFixed(2)} m、前进 ${g.ahead.toFixed(2)} m`).join('；'));
+    }
+    // 摇杆走上去：高度连续上升，不卡、不弹起
+    await stand(z, low, 1.6, 0);
+    await pause(250);
+    a = await at();
+    await run(() => {
+      window.__track = [];
+      const tick = () => { if (window.__track) { window.__track.push(window.__game.game.walker.feet.y); requestAnimationFrame(tick); } };
+      tick();
+    });
+    await hold('left', 'stick', [0, -1], 1100);
+    const track = await run(() => { const t = window.__track; window.__track = null; return t; });
+    b = await at();
+    check(`${name}：左摇杆走上去`, Math.abs(b[1] - a[1] - (high - low)) < 0.05 && a[2] - b[2] > 4 && Math.max(...track) < high + 0.1,
+      `升高 ${(b[1] - a[1]).toFixed(2)} m、前进 ${(a[2] - b[2]).toFixed(2)} m、途中最高 ${(Math.max(...track) - low).toFixed(2)} m`);
+  }
+  // 从台上瞬移下台阶
+  await stand(46.2, 601.2, 1.6, -20);
+  await run(() => { window.__game.game.walker.yaw = Math.PI; });
+  await pause(250);
+  a = await at();
+  await hold('right', 'trigger', 1, 200);
+  await pause(250);
+  b = await at();
+  check('从台面瞬移下台阶', Math.abs(b[1] - a[1] + 1.2) < 0.05 && b[2] > 49, `高度 ${(b[1] - a[1]).toFixed(2)} m，z ${a[2].toFixed(1)} → ${b[2].toFixed(1)}`);
+  // 护栏顶站不住人、外面是万丈高空：面朝外抛，不得落到护栏上或平台外
+  await stand(56, 600, 1.6, 0);
+  await run(() => { window.__game.game.walker.yaw = Math.PI; });
+  await pause(250);
+  const edge = [];
+  for (const pitch of [-30, -15, 0, 20]) {
+    await run((p) => window.__device.controllers.right.quaternion.set(Math.sin(p / 2), 0, 0, Math.cos(p / 2)), (pitch * Math.PI) / 180);
+    await run(() => window.__device.controllers.right.updateButtonValue('trigger', 1));
+    await pause(200);
+    edge.push(await run(() => window.__game.xr.interact.arc?.landing?.toArray().map((v) => +v.toFixed(2)) ?? null));
+    await run(() => { window.__game.xr.interact.reset(); window.__device.controllers.right.updateButtonValue('trigger', 0); });
+    await pause(150);
+  }
+  check('朝平台外抛不会落到护栏上或平台外', edge.every((p) => !p || (Math.hypot(p[0], p[2]) < 62 && p[1] < 600.2)), JSON.stringify(edge));
+  await run(() => {
+    window.__device.position.set(0, 1.6, 0);
+    for (const c of Object.values(window.__device.controllers)) c.quaternion.set(0, 0, 0, 1);
+  });
 
   // 手柄扳机选中可交互物：指向天神按扳机交谈
   await run(() => {
@@ -225,7 +297,7 @@ try {
   });
   await pause(350);
 
-  // 5. 手势模式（优先于手柄）：捏合点击 + 掌心菜单
+  // 5. 手势模式（没有手柄时）：捏合选中、食指指地瞬移、掌心菜单
   await run(() => {
     const d = window.__device;
     d.primaryInputMode = 'hand';
@@ -244,7 +316,7 @@ try {
   });
   await pause(450);
   const handMode = await run(() => ({ inputMode: window.__game.xr.inputMode, handTracked: window.__game.xr.state.handTracked }));
-  check('手势追踪可用时优先切换为手势模式', handMode.inputMode === 'hand' && handMode.handTracked, JSON.stringify(handMode));
+  check('放下手柄后切换为手势模式', handMode.inputMode === 'hand' && handMode.handTracked, JSON.stringify(handMode));
 
   // 右手捏合 = 点击选中天神推进对话
   const beforeTalk = await run(() => window.__game.hud.caption('')?.line ?? '');
@@ -254,6 +326,27 @@ try {
   await pause(250);
   const afterPinchTalk = await run(() => ({ line: window.__game.hud.caption('')?.line ?? '', who: window.__game.hud.caption('')?.who ?? '' }));
   check('手势捏合触发点击选中交谈', afterPinchTalk.who === '天神' && afterPinchTalk.line !== beforeTalk, JSON.stringify(afterPinchTalk));
+
+  // 右手食指指向，捏合瞬移上台阶
+  for (const [name, z, low, high] of STAIRS) {
+    await stand(z, low, 1.6, 0);
+    await run(() => {
+      const { right, left } = window.__device.hands;
+      left.position.set(-0.22, 0.8, -0.1);
+      right.poseId = 'point';
+      right.position.set(0.15, 1.4, -0.4);
+      right.quaternion.set(0, 0, 0, 1);
+    });
+    await pause(700);
+    a = await at();
+    const still = await run(() => ({ arc: !!window.__game.xr.interact.arc, aimed: window.__game.xr.interact.aimed?.id }));
+    await run(() => { window.__device.hands.right.poseId = 'default'; window.__device.hands.right.setPinchValueImmediate(1); });
+    await pause(200);
+    await run(() => window.__device.hands.right.setPinchValueImmediate(0));
+    await pause(300);
+    b = await at();
+    check(`${name}：食指指向、捏合瞬移上台面`, still.aimed === 'teleport' && Math.abs(b[1] - a[1] - (high - low)) < 0.05 && a[2] - b[2] > 2, `${JSON.stringify(still)} 升高 ${(b[1] - a[1]).toFixed(2)} m、前进 ${(a[2] - b[2]).toFixed(2)} m`);
+  }
 
   // 掌心朝上悬停 1 秒召唤掌心菜单
   await run(() => {
@@ -279,7 +372,7 @@ try {
   await run(() => { window.__device.quaternion.set(0, 0, 0, 1); });
   await pause(300);
 
-  // 6. 注视 / 头瞄兜底（无手势、无手柄）：视线停留选中 + 地面注视瞬移
+  // 6. 注视 / 头瞄（无手势、无手柄）：只能选中，不能移动
   const gazeMode = await run(() => window.__game.xr.inputMode);
   check('无手势无手柄时自动降级到注视/头瞄模式', gazeMode === 'head' || gazeMode === 'gaze', gazeMode);
 
@@ -297,18 +390,23 @@ try {
   const gazeTalkAfter = await run(() => ({ who: window.__game.hud.caption('')?.who ?? '', line: window.__game.hud.caption('')?.line ?? '' }));
   check('注视停留 1 秒选中天神触发交谈', gazeTalkAfter.who === '天神' && gazeTalkAfter.line !== gazeTalkBefore, JSON.stringify(gazeTalkAfter));
 
-  // 视线低头看向神殿广场地面 1.2 秒触发舒适瞬移
-  await run(() => {
-    window.__game.game.walker.teleport({ x: 0, y: 600, z: 36 }, 0);
-    // 头部下倾约 24° 看向前方地面
-    window.__device.quaternion.set(-Math.sin(0.21), 0, 0, Math.cos(0.21));
-  });
-  await pause(200);
-  a = await at();
-  await pause(1450);
-  b = await at();
-  const gazeTpDist = Math.hypot(b[0] - a[0], b[2] - a[2]);
-  check('注视地面停留自动瞬移（无手柄可漫游神殿）', gazeTpDist > 1.8, `注视瞬移 ${gazeTpDist.toFixed(2)} m`);
+  // 注视地面 5 秒不得移动（防止注视移动复活）：平地与台阶各看一次
+  for (const [name, z, y, pitch] of [['广场地面', 36, 601.2, -24], ['台阶', 51, 600, -10]]) {
+    await run(([z, y, p]) => {
+      window.__game.game.walker.teleport({ x: 0, y, z }, 0);
+      window.__device.quaternion.set(Math.sin(p / 2), 0, 0, Math.cos(p / 2));
+    }, [z, y, (pitch * Math.PI) / 180]);
+    await pause(300);
+    a = await at();
+    await pause(5000);
+    b = await at();
+    const moved = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    check(`注视${name} 5 秒不移动`, moved < 0.02, `位移 ${moved.toFixed(3)} m`);
+  }
+
+  // 头显内常驻说明
+  const guide = await run(() => ({ on: window.__game.xr.status.mesh.visible, key: window.__game.xr.status.key }));
+  check('头显内常驻当前模式与操作说明', guide.on && guide.key.startsWith('注视') && guide.key.includes('只能选中'), guide.key);
 
   // 视线看向右下角徽记 1 秒打开控制面（注视兜底菜单）
   await run(() => {

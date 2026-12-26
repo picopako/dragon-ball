@@ -10,6 +10,7 @@ import type { Caption, Hud } from '../ui/hud';
 import type { View, World } from '../world/world';
 import { createGloves } from './gloves.mjs';
 import { installXR, type XRInputMode, type XRState } from './pico.mjs';
+import { stride } from './teleport';
 import { WorldInteract, type WorldInteractContext } from './world-interact';
 
 /** 两眼视野合并后的半对角线，取常见头显的上限。 */
@@ -21,7 +22,7 @@ class Slate {
   private readonly context: CanvasRenderingContext2D;
   private key = '';
 
-  constructor(readonly width: number, readonly height: number, metres: number, private readonly offset: Vector3) {
+  constructor(readonly width: number, readonly height: number, metres: number, readonly offset: Vector3) {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
@@ -52,14 +53,27 @@ class Slate {
   }
 }
 
-const MODE_BANNER: Record<XRInputMode, string> = {
-  hand: '手势模式 · 捏合选中 · 翻掌 1 秒开菜单 · 食指指向前进',
-  controller: '手柄模式 · 扳机选中/前进 · 摇杆移动 · 按住侧键瞬移 · A/X 开菜单',
-  gaze: '注视模式 · 凝视目标或地面 1 秒选中/瞬移 · 看右下角徽记开菜单',
-  head: '头瞄模式 · 凝视目标或地面 1 秒选中/瞬移 · 看右下角徽记开菜单',
-};
+/** 头显内常驻的一行说明：当前输入方式 + 此刻可用的操作。 */
+function guide(input: XRInputMode, mode: WorldInteractContext['mode'], smooth: boolean) {
+  const turn = smooth ? '右摇杆转身' : '右摇杆转身 30°';
+  if (input === 'controller') {
+    return mode === 'walk' ? `手柄 · 左摇杆走 · ${turn} · 扳机瞬移 · 侧键加速 · A/X 菜单`
+      : mode === 'ascent' ? '手柄 · 左摇杆调整航向 · 右摇杆转身 · 侧键加速 · A/X 菜单'
+        : `手柄 · 左摇杆飞 · ${turn}、上下升降 · 扳机前进 · 按下摇杆下云`;
+  }
+  if (input === 'hand') {
+    return mode === 'walk' ? '手势 · 食指指地面、捏合瞬移 · 握拳拖动转身 · 翻掌开菜单'
+      : '手势 · 食指指向飞行 · 抬左手加速 · 握拳拖动转身 · 翻掌开菜单';
+  }
+  return '注视 · 只能选中目标 · 移动请拿起手柄，或抬手用食指指地面';
+}
 
-/** 全空间模式：会话、降级链（手势→手柄→注视）、世界交互与瞬移、头显内字幕和统计面板。 */
+/** 切换输入方式时说明放大显示的时长。 */
+const GUIDE_LARGE_MS = 6000;
+const GUIDE_HIGH = new Vector3(0, 0.46, -1.75), GUIDE_LOW = new Vector3(0, -0.84, -1.75);
+const TURN_KEY = 'dragon-ball.smooth-turn';
+
+/** 全空间模式：会话、输入优先级（手柄 → 手势 → 注视只选中）、世界交互与瞬移、头显内字幕和统计面板。 */
 export class Immersive {
   readonly state: XRState;
   readonly interact: WorldInteract;
@@ -67,17 +81,23 @@ export class Immersive {
   private readonly mist: Mesh<SphereGeometry, MeshBasicMaterial>;
   /** 字幕位于视线下方 1.75 m，水平归零平滑跟随，不糊脸也不倾斜。 */
   private readonly caption = new Slate(1024, 300, 1.18, new Vector3(0, -0.50, -1.75));
-  private readonly status = new Slate(1024, 108, 1.05, new Vector3(0, 0.48, -1.75));
+  private readonly status = new Slate(1280, 108, 1.3, GUIDE_HIGH.clone());
   private readonly stats = new Slate(640, 480, 0.62, new Vector3(-0.46, 0.44, -1.6));
   private readonly facing = new Quaternion();
   private readonly targetFacing = new Quaternion();
   private readonly euler = new Euler(0, 0, 0, 'YXZ');
   private readonly view: View = { position: new Vector3(), forward: new Vector3(), halfAngle: HALF_ANGLE };
   private lastMode: XRInputMode | null = null;
-  private statusUntil = 0;
+  private largeUntil = 0;
   /** 首次从标题页进入全空间时展示 3D 欢迎/模式选择面板（对齐 starflight）。 */
   choosing = false;
-  private walkMode = false;
+  private mode: WorldInteractContext['mode'] = 'title';
+  /** 菜单当前页。 */
+  private settings = false;
+  private turned = false;
+  /** 右摇杆平滑转身；默认分段，每次 30°，不容易晕。 */
+  smoothTurn = false;
+  private heading = 0;
 
   constructor(
     private readonly engine: Engine,
@@ -91,6 +111,9 @@ export class Immersive {
     onSkipOrStats?: () => void,
   ) {
     const { quality, scene, renderer, camera } = engine;
+    try { this.smoothTurn = localStorage.getItem(TURN_KEY) === '1'; } catch { /* 隐私模式 */ }
+    const skipOrStats = () => (onSkipOrStats ? onSkipOrStats() : input.trigger('skip'));
+    const turnPage = (on: boolean) => () => { this.settings = on; this.turned = true; };
     this.interact = new WorldInteract(world);
     this.mist = new Mesh(new SphereGeometry(0.6, 16, 12),
       new MeshBasicMaterial({ color: '#fdfbf5', side: BackSide, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
@@ -102,14 +125,16 @@ export class Immersive {
       colors: ['#132a52', '#ffb545', '#fff8e8'],
       sides: 32,
       icon: 'M-30 12 Q-44 -8 -22 -12 Q-14 -32 6 -24 Q24 -30 28 -10 Q46 -4 34 12 Z',
-      hint: '捏合选中或瞬移 · 翻掌 1 秒开菜单 · 右手食指指向前进',
-      controllerHint: '左摇杆移动 · 扳机选中/前进 · 侧键瞬移 · B/Y 交谈 · 摇杆按下唤云',
-      gazeHint: '凝视目标或地面 1 秒选中/瞬移 · 看右下角徽记开菜单',
+      hint: '食指指地面、捏合瞬移 · 捏合选中 · 握拳拖动转身 · 骑云时食指指向飞行',
+      controllerHint: '左摇杆走 · 右摇杆转身 · 扳机瞬移/选中 · 侧键加速 · B/Y 交谈 · 按下摇杆唤云',
+      gazeHint: '注视只能选中目标 · 移动请拿起手柄或抬手 · 看右下角徽记开菜单',
       actions: [
         ['筋斗云\n召唤 / 下云', () => input.trigger('nimbus')],
         ['精神时光屋\n进入 / 返回', () => onPortalShortcut?.()],
-        ['跳到神殿\n或帧率面板', () => (onSkipOrStats ? onSkipOrStats() : input.trigger('skip'))],
+        ['移动与设置\n转身方式 / 帧率', turnPage(true)],
       ],
+      walking: () => this.mode === 'walk',
+      smoothTurn: () => this.smoothTurn,
       choosing: () => this.choosing,
       page: () => (this.choosing ? {
         title: '天神殿 · 全空间体验',
@@ -122,12 +147,28 @@ export class Immersive {
           ['直达天神殿', () => { this.choosing = false; onChooseMode('walk'); }],
           ['', () => undefined],
         ],
+      } : this.settings ? {
+        title: '移动与设置',
+        actions: [
+          [`转身方式\n${this.smoothTurn ? '平滑' : '分段 30°'}`, () => {
+            this.smoothTurn = !this.smoothTurn;
+            this.turned = true;
+            try { localStorage.setItem(TURN_KEY, this.smoothTurn ? '1' : '0'); } catch { /* 隐私模式 */ }
+          }],
+          ['向前一步\n约 3 米', () => {
+            const to = this.mode === 'walk' ? stride(world, this.feet, this.state.look) : null;
+            if (to) this.hop(to);
+            else hud.toast('前方没有落脚点');
+          }],
+          [this.mode === 'ascent' ? '跳到神殿' : '帧率面板', skipOrStats],
+          ['返回', turnPage(false)],
+        ],
       } : {
         title: '天神殿',
         actions: [
           ['筋斗云\n召唤 / 下云', () => input.trigger('nimbus')],
           ['精神时光屋\n进入 / 返回', () => onPortalShortcut?.()],
-          ['跳到神殿\n或帧率面板', () => (onSkipOrStats ? onSkipOrStats() : input.trigger('skip'))],
+          ['移动与设置\n转身方式 / 帧率', turnPage(true)],
         ],
       }),
       entryParent: hud.xrSlot,
@@ -146,7 +187,11 @@ export class Immersive {
           return '已到最低画质，不会再降';
         },
       ], (message) => engine.onDowngrade(message)),
-      dismiss: () => true,
+      dismiss: () => {
+        const stay = this.turned;
+        this.turned = false;
+        return !stay;
+      },
       enter: () => {
         scene.add(this.overlay);
         hud.setImmersive(true);
@@ -154,7 +199,7 @@ export class Immersive {
         engine.perf.restart();
         this.samples = null;
         this.lastMode = null;
-        this.statusUntil = performance.now() + 7000;
+        this.settings = false;
         this.choosing = onEnter();
       },
       leave: () => {
@@ -195,20 +240,22 @@ export class Immersive {
     if (!state.begin(now, frame)) return false;
     if (state.inputMode !== this.lastMode) {
       this.lastMode = state.inputMode;
-      this.statusUntil = now + 6000;
+      this.largeUntil = now + GUIDE_LARGE_MS;
     }
     input.lookX += state.turn;
     state.turn = state.pitch = 0;
-    const d = state.rayDirection;
-    // 步行模式下手柄扳机专用于世界射线选中（移动靠左摇杆、瞬移靠侧键），不再误触前冲；
-    // 骑云模式下若瞄准世界可交互物同样抑制前冲。
-    const suppressThrust = state.inputMode === 'controller' && state.triggerHeld && (this.walkMode || this.interact.aimingInteractable);
+    if (!state.menu) this.settings = false;
+    const d = state.rayDirection, walking = this.mode === 'walk', stick = state.inputMode === 'controller';
+    // 步行跟着头的朝向走；低头看脚下时水平分量太小，沿用之前的朝向
+    if (Math.hypot(state.look.x, state.look.z) > 0.25) this.heading = Math.atan2(-state.look.x, -state.look.z);
+    // 步行时只有摇杆能推着走：扳机与食指用来瞬移和选中。骑云时扳机瞄着可选中的目标也不前冲
+    const suppressThrust = stick ? state.triggerHeld && (walking || this.interact.aimingInteractable) : walking;
     input.drive = {
       x: state.steer,
       y: suppressThrust ? 0 : state.thrust,
       lift: state.lift,
       boost: state.grip,
-      yaw: Math.atan2(-d.x, -d.z),
+      yaw: walking ? this.heading : Math.atan2(-d.x, -d.z),
       pitch: Math.asin(Math.max(-1, Math.min(1, d.y))),
     };
     if (state.pressed && !this.interact.aimed) input.trigger('interact');
@@ -229,11 +276,16 @@ export class Immersive {
     return this.view;
   }
 
-  /** 更新场景可交互物体射线拾取、注视停留选中与地面瞬移。 */
+  /** 更新目标选中与抛物线瞬移。 */
   updateInteract(now: number, ctx: WorldInteractContext) {
-    this.walkMode = ctx.mode === 'walk';
+    this.mode = ctx.mode;
+    this.feet.copy(ctx.player);
+    this.hop = ctx.teleportTo;
     this.interact.update(now, this.state, ctx);
   }
+
+  private readonly feet = new Vector3();
+  private hop: (to: Vector3) => void = () => undefined;
 
   /** 更新头显内的字幕、输入模式提示、白雾与统计面板。 */
   present(dt: number, now: number, mist: number) {
@@ -249,6 +301,11 @@ export class Immersive {
     this.mist.material.opacity = mist;
     this.mist.visible = mist > 0.01;
     this.caption.place(state.head, this.facing);
+    // 常驻小字在视线下方；刚切换输入方式时放大到上方
+    const large = now < this.largeUntil;
+    this.status.offset.copy(large ? GUIDE_HIGH : GUIDE_LOW);
+    if (large && hud.showStats) this.status.offset.y += 0.32; // 让开左上的统计面板
+    this.status.mesh.scale.setScalar(large ? 1.2 : 0.9);
     this.status.place(state.head, this.facing);
     this.stats.place(state.head, this.facing);
 
@@ -257,8 +314,7 @@ export class Immersive {
     const c = state.menu ? null : hud.caption(keyHint);
     this.caption.show(c ? `${c.who}|${c.line}|${c.more}` : '', (g) => paintCaption(g, c!));
 
-    const showStatus = !state.menu && now < this.statusUntil;
-    const banner = showStatus ? MODE_BANNER[state.inputMode] : '';
+    const banner = state.menu || this.mode === 'title' ? '' : guide(state.inputMode, this.mode, this.smoothTurn);
     this.status.show(banner, (g) => paintStatus(g, banner));
 
     const text = hud.showStats ? hud.statsText : '';
@@ -336,16 +392,16 @@ function paintCaption(g: CanvasRenderingContext2D, { who, line, more }: Caption)
 function paintStatus(g: CanvasRenderingContext2D, text: string) {
   g.fillStyle = 'rgba(19, 42, 82, 0.84)';
   g.beginPath();
-  g.roundRect(8, 8, 1008, 92, 46);
+  g.roundRect(8, 8, 1264, 92, 46);
   g.fill();
   g.lineWidth = 3;
   g.strokeStyle = '#ffb545';
   g.stroke();
   g.fillStyle = '#fff8e8';
-  g.font = '600 32px system-ui, sans-serif';
+  g.font = '600 38px system-ui, sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(text, 512, 54, 960);
+  g.fillText(text, 640, 54, 1216);
 }
 
 function paintStats(g: CanvasRenderingContext2D, text: string) {

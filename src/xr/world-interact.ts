@@ -1,10 +1,11 @@
 import {
-  BufferGeometry, CanvasTexture, DoubleSide, Group, Line, LineBasicMaterial, LinearFilter, Mesh, MeshBasicMaterial,
+  BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, DynamicDrawUsage, Group, LinearFilter, Mesh, MeshBasicMaterial,
   PlaneGeometry, RingGeometry, SRGBColorSpace, Vector3,
 } from 'three';
 import type { NpcId } from '../story';
 import type { World } from '../world/world';
 import type { XRState } from './pico.mjs';
+import { cast, type Arc } from './teleport';
 
 export interface WorldTarget {
   id: string;
@@ -30,16 +31,18 @@ export interface WorldInteractContext {
   teleportTo: (point: Vector3) => void;
 }
 
-const DWELL_OBJECT_MS = 1000;
-const DWELL_TELEPORT_MS = 1150;
-const TELEPORT_MIN = 1.6;
-const TELEPORT_MAX = 22;
+const DWELL_MS = 1000;
+/** 食指放开后弧线再保留多久：捏合时食指必然弯曲，指向会先丢失。 */
+const HAND_HOLD_MS = 700;
+/** 捏合确认时取这么久之前的指向，避开手指弯曲带偏的最后几帧。 */
+const HAND_LAG_MS = 100;
+const ARC_POINTS = 48;
+const OK = '#76f5de', BAD = '#ff7a5c';
 
 /**
- * 全空间世界交互系统：
- * 1. 射线拾取场景内可交互物体（NPC、精神与时间的房子光门、筋斗云）
- * 2. 步行模式下的地面瞬移（手柄侧键 / 手势捏合 / 注视停留 1.15s）
- * 3. 可见的 3D 悬停标签、地面落点环与舒适瞬移弧线
+ * 全空间世界交互：
+ * 1. 射线选中场景内的人物、光门与筋斗云：手柄扳机 / 手势捏合 / 注视停留 1 秒。
+ * 2. 步行时的抛物线瞬移：手柄按住扳机瞄准、松开传送；手势食指指向、捏合传送。注视不能移动。
  */
 export class WorldInteract {
   readonly group = new Group();
@@ -47,25 +50,24 @@ export class WorldInteract {
   aimed: WorldTarget | null = null;
   /** 本帧是否命中了可交互物体（用于屏蔽手柄扳机误前进） */
   aimingInteractable = false;
-  /** 瞬移预瞄状态（手柄按住侧键时显示抛物线，松手传送） */
-  private teleportArmed = false;
-  private teleportPoint = new Vector3();
-  private hasTeleportPoint = false;
+  /** 正在瞄准瞬移时的弧线与落点。 */
+  arc: Arc | null = null;
+  /** 手柄扳机按住期间在瞄准瞬移。 */
+  private armed = false;
+  private readonly aims: { at: number; origin: Vector3; direction: Vector3 }[] = [];
 
   private dwellKey: string | null = null;
   private dwellStart = 0;
   private dwellFired = false;
-  private dwellAnchor = new Vector3();
 
   private readonly ring: Mesh<RingGeometry, MeshBasicMaterial>;
   private readonly fill: Mesh<RingGeometry, MeshBasicMaterial>;
-  private readonly arc: Line<BufferGeometry, LineBasicMaterial>;
+  private readonly ribbon: Mesh<BufferGeometry, MeshBasicMaterial>;
   private readonly badge: Mesh<PlaneGeometry, MeshBasicMaterial>;
   private readonly badgeCtx: CanvasRenderingContext2D;
   private badgeKey = '';
   private readonly tmpDir = new Vector3();
   private readonly tmpTo = new Vector3();
-  private readonly arcPoints: Vector3[] = Array.from({ length: 17 }, () => new Vector3());
 
   constructor(private readonly world: World) {
     this.ring = new Mesh(
@@ -84,13 +86,14 @@ export class WorldInteract {
     this.fill.renderOrder = 9299;
     this.fill.visible = false;
 
-    this.arc = new Line(
-      new BufferGeometry().setFromPoints(this.arcPoints),
-      new LineBasicMaterial({ color: '#76f5de', transparent: true, opacity: 0.85, depthWrite: false, fog: false }),
-    );
-    this.arc.frustumCulled = false;
-    this.arc.renderOrder = 9301;
-    this.arc.visible = false;
+    // 弧线画成朝向镜头的窄带：头显里 1 像素宽的线几乎看不见
+    const strip = new BufferGeometry();
+    strip.setAttribute('position', new BufferAttribute(new Float32Array(ARC_POINTS * 6), 3).setUsage(DynamicDrawUsage));
+    strip.setIndex(Array.from({ length: ARC_POINTS - 1 }, (_, i) => [0, 1, 2, 2, 1, 3].map((k) => i * 2 + k)).flat());
+    this.ribbon = new Mesh(strip, new MeshBasicMaterial({ color: OK, side: DoubleSide, transparent: true, opacity: 0.85, depthWrite: false, fog: false, toneMapped: false }));
+    this.ribbon.frustumCulled = false;
+    this.ribbon.renderOrder = 9301;
+    this.ribbon.visible = false;
 
     const canvas = document.createElement('canvas');
     canvas.width = 512;
@@ -108,17 +111,16 @@ export class WorldInteract {
     this.badge.renderOrder = 9400;
     this.badge.visible = false;
 
-    this.group.add(this.ring, this.fill, this.arc, this.badge);
+    this.group.add(this.ring, this.fill, this.ribbon, this.badge);
   }
 
   reset() {
-    this.aimed = null;
-    this.aimingInteractable = false;
-    this.teleportArmed = false;
-    this.hasTeleportPoint = false;
+    this.aimed = this.arc = null;
+    this.aimingInteractable = this.armed = false;
+    this.aims.length = 0;
     this.dwellKey = null;
     this.dwellFired = false;
-    this.ring.visible = this.fill.visible = this.arc.visible = this.badge.visible = false;
+    this.ring.visible = this.fill.visible = this.ribbon.visible = this.badge.visible = false;
   }
 
   update(now: number, state: XRState, ctx: WorldInteractContext) {
@@ -126,153 +128,111 @@ export class WorldInteract {
       this.reset();
       return;
     }
-
-    const origin = state.rayOrigin;
-    const dir = this.tmpDir.copy(state.rayDirection).normalize();
     const isController = state.inputMode === 'controller';
     const isHand = state.inputMode === 'hand';
-    const isGaze = state.inputMode === 'gaze' || state.inputMode === 'head';
+    const walking = ctx.mode === 'walk';
+    const pointed = isHand && walking ? this.handRay(now, state) : null;
+    const origin = pointed?.origin ?? state.rayOrigin;
+    const dir = this.tmpDir.copy(pointed?.direction ?? state.rayDirection).normalize();
 
-    // 1. 先检测场景内可交互物体（NPC、精神时光屋光门、筋斗云）
-    const hitObj = this.pickInteractable(origin, dir, ctx);
+    // 1. 场景内可选中的目标。扳机已经在瞄准瞬移时不再改选别的
+    const hitObj = this.armed ? null : this.pickInteractable(origin, dir, ctx);
     this.aimingInteractable = !!hitObj;
 
-    // 2. 步行模式下检测地面瞬移落点
-    let groundHit: { point: Vector3; distance: number } | null = null;
-    if (!hitObj && ctx.mode === 'walk') {
-      // 注视/手势/手柄指向下方可站立地面时给出落点
-      if (dir.y < -0.05) {
-        const hit = this.world.raycast(origin, dir, TELEPORT_MAX);
-        if (hit && hit.normal.y > 0.7 && hit.distance >= TELEPORT_MIN && hit.distance <= TELEPORT_MAX) {
-          groundHit = { point: hit.point, distance: hit.distance };
-        }
-      }
-    }
+    // 2. 瞬移：手柄按住扳机，或食指指着地面。注视没有这条路
+    if (!isController || !walking) this.armed = false;
+    else if (state.triggerEdge && !hitObj) this.armed = true;
+    this.arc = this.armed || (pointed && !hitObj) ? cast(this.world, origin, dir) : null;
+    const landing = this.arc?.landing ?? null;
 
-    // 手柄按住侧键（squeeze）进入瞬移瞄准，松手传送
-    if (isController && ctx.mode === 'walk') {
-      if (state.squeezeHeld && !hitObj) {
-        this.teleportArmed = true;
-        if (groundHit) {
-          this.teleportPoint.copy(groundHit.point);
-          this.hasTeleportPoint = true;
-        } else {
-          this.hasTeleportPoint = false;
-        }
-      } else if (state.squeezeReleased && this.teleportArmed) {
-        this.teleportArmed = false;
-        if (this.hasTeleportPoint) {
-          const dest = this.teleportPoint.clone();
-          this.hasTeleportPoint = false;
-          state.pulse(0.28, 35);
-          ctx.teleportTo(dest);
-          this.reset();
-          return;
-        }
-      } else if (!state.squeezeHeld) {
-        this.teleportArmed = false;
-      }
-    } else {
-      this.teleportArmed = false;
-    }
-
-    // 组装本帧目标
     let target: WorldTarget | null = hitObj;
-    if (!target && groundHit && (this.teleportArmed || isGaze || isHand)) {
+    if (!target && landing) {
       target = {
-        id: 'teleport',
-        label: '瞬移到此处',
-        actionHint: isController ? '松开侧键传送' : isHand ? '捏合或凝视传送' : '凝视 1 秒瞬移',
-        position: groundHit.point,
-        radius: 0.45,
-        distance: groundHit.distance,
-        kind: 'teleport',
-        run: () => ctx.teleportTo(groundHit!.point),
+        id: 'teleport', label: '瞬移到此处', actionHint: isController ? '松开扳机传送' : '捏合传送',
+        position: landing, radius: 0.45, distance: origin.distanceTo(landing), kind: 'teleport',
+        run: () => ctx.teleportTo(landing),
       };
     }
     this.aimed = target;
 
-    // 3. 确认逻辑：手柄扳机/侧键 | 手势捏合 | 注视停留（dwell）
-    let dwellProgress = 0;
-    let activated = false;
-
-    if (target) {
-      if (isController) {
-        // 手柄指向可交互物体时，按扳机或侧键直接选中
-        if (target.kind !== 'teleport' && (state.triggerEdge || state.squeezeEdge)) {
-          state.pulse(0.32, 30);
-          target.run();
-          activated = true;
-        }
-      } else {
-        // 手势或注视模式：更新停留计时；手势捏合可立即确认
-        const duration = target.kind === 'teleport' ? DWELL_TELEPORT_MS : DWELL_OBJECT_MS;
-        const movedSpot = target.kind === 'teleport' && this.dwellKey === 'teleport'
-          && this.dwellAnchor.distanceTo(target.position) > 0.7;
-        if (this.dwellKey !== target.id || movedSpot || now < this.dwellStart) {
-          this.dwellKey = target.id;
-          this.dwellStart = now;
-          this.dwellFired = false;
-          this.dwellAnchor.copy(target.position);
-        }
-        dwellProgress = Math.min(1, (now - this.dwellStart) / duration);
-        const instantPinch = isHand && state.pinchEdge;
-        const dwellDone = !this.dwellFired && (instantPinch || dwellProgress >= 1);
-        if (dwellDone) {
-          this.dwellFired = true;
-          target.run();
-          activated = true;
-        }
+    // 3. 确认
+    let progress = 0;
+    if (this.armed && !state.triggerHeld) {
+      this.armed = false;
+      if (target?.kind === 'teleport') return this.confirm(state, target);
+    } else if (target && isController) {
+      if (target.kind !== 'teleport' && state.triggerEdge) return this.confirm(state, target);
+    } else if (target?.kind === 'teleport') {
+      if (state.pinchEdge) return this.confirm(state, target);
+    } else if (target) {
+      // 人物、光门、筋斗云：捏合立即确认，也可停留 1 秒
+      if (this.dwellKey !== target.id || now < this.dwellStart) {
+        this.dwellKey = target.id;
+        this.dwellStart = now;
+        this.dwellFired = false;
       }
-    } else {
+      progress = Math.min(1, (now - this.dwellStart) / DWELL_MS);
+      if (!this.dwellFired && ((isHand && state.pinchEdge) || progress >= 1)) {
+        this.dwellFired = true;
+        target.run();
+        this.dwellKey = null;
+        progress = 0;
+      }
+    }
+    if (!hitObj) {
       this.dwellKey = null;
       this.dwellFired = false;
     }
 
-    if (activated) {
-      this.dwellKey = null;
-      dwellProgress = 0;
+    // 4. 视觉反馈：光标进度环、落点环与弧线、名牌
+    state.setExternalCursor(!!hitObj, progress, hitObj ? hitObj.distance : 3.2);
+    this.ring.visible = this.fill.visible = !!landing && !hitObj;
+    if (landing) {
+      this.ring.position.copy(landing).y += 0.04;
+      this.fill.position.copy(landing).y += 0.035;
     }
-
-    // 4. 更新视觉反馈：光标进度环、地面瞬移环与弧线、3D 悬停名牌
-    state.setExternalCursor(!!target, dwellProgress, target ? target.distance : 3.2);
-
-    const showRing = !!groundHit && (this.teleportArmed || isGaze || isHand) && !hitObj;
-    this.ring.visible = showRing;
-    this.fill.visible = showRing;
-    if (showRing && groundHit) {
-      this.ring.position.set(groundHit.point.x, groundHit.point.y + 0.04, groundHit.point.z);
-      this.fill.position.set(groundHit.point.x, groundHit.point.y + 0.035, groundHit.point.z);
-      const scale = this.teleportArmed ? 1 : Math.max(0.15, dwellProgress);
-      this.fill.scale.setScalar(scale);
-    }
-
-    this.arc.visible = this.teleportArmed && this.hasTeleportPoint;
-    if (this.arc.visible) {
-      const mid = origin.clone().lerp(this.teleportPoint, 0.5);
-      mid.y += Math.min(2.2, origin.distanceTo(this.teleportPoint) * 0.22);
-      const pos = this.arc.geometry.attributes.position;
-      for (let i = 0; i < this.arcPoints.length; i++) {
-        const t = i / (this.arcPoints.length - 1);
-        const u = 1 - t;
-        const x = u * u * origin.x + 2 * u * t * mid.x + t * t * this.teleportPoint.x;
-        const y = u * u * origin.y + 2 * u * t * mid.y + t * t * this.teleportPoint.y;
-        const z = u * u * origin.z + 2 * u * t * mid.z + t * t * this.teleportPoint.z;
-        pos.setXYZ(i, x, y, z);
-      }
-      pos.needsUpdate = true;
-    }
-
+    this.drawArc(state.head);
     this.badge.visible = !!hitObj;
     if (hitObj) {
       const hint = isController ? '按扳机确认' : isHand ? '捏合或凝视 1 秒' : '凝视 1 秒确认';
-      this.paintBadge(hitObj.label, hint, dwellProgress);
+      this.paintBadge(hitObj.label, hint, progress);
       this.badge.position.copy(hitObj.position);
       this.badge.position.y += hitObj.radius * 0.85 + 0.35;
       this.badge.lookAt(state.head);
-      const s = Math.max(0.75, Math.min(2.4, hitObj.distance * 0.18));
-      this.badge.scale.setScalar(s);
+      this.badge.scale.setScalar(Math.max(0.75, Math.min(2.4, hitObj.distance * 0.18)));
     }
+  }
+
+  private confirm(state: XRState, target: WorldTarget) {
+    state.pulse(0.3, 32);
+    target.run();
+    this.reset();
+  }
+
+  /** 食指的指向；放开后保留 0.7 秒，并退回弯曲手指之前的那一刻。 */
+  private handRay(now: number, state: XRState) {
+    const { aims } = this, { origin, direction, at } = state.handAim;
+    if (at > (aims.at(-1)?.at ?? -Infinity)) aims.push({ at, origin: origin.clone(), direction: direction.clone() });
+    while (aims.length && now - aims[0].at > HAND_HOLD_MS) aims.shift();
+    if (!aims.length) return null;
+    const pointing = now - at < 50;
+    return pointing ? aims[aims.length - 1] : [...aims].reverse().find((a) => a.at <= at - HAND_LAG_MS) ?? aims[0];
+  }
+
+  private drawArc(head: Vector3) {
+    this.ribbon.visible = !!this.arc;
+    if (!this.arc) return;
+    const { path, landing } = this.arc, position = this.ribbon.geometry.attributes.position;
+    const side = new Vector3(), n = Math.min(path.length, ARC_POINTS);
+    for (let i = 0; i < n; i++) {
+      const p = path[i], a = path[Math.max(0, i - 1)], b = path[Math.min(n - 1, i + 1)];
+      side.subVectors(b, a).cross(this.tmpTo.subVectors(head, p)).normalize().multiplyScalar(0.008 + 0.0015 * i);
+      position.setXYZ(i * 2, p.x + side.x, p.y + side.y, p.z + side.z);
+      position.setXYZ(i * 2 + 1, p.x - side.x, p.y - side.y, p.z - side.z);
+    }
+    position.needsUpdate = true;
+    this.ribbon.geometry.setDrawRange(0, (n - 1) * 6);
+    this.ribbon.material.color.set(landing ? OK : BAD);
   }
 
   private pickInteractable(origin: Vector3, dir: Vector3, ctx: WorldInteractContext): WorldTarget | null {

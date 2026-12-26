@@ -2,7 +2,7 @@
 // WebXR joint positions are relative to the tracking origin, in metres.
 import * as T from 'three'
 export function pointFlight(){
-  const axis=new T.Vector3(),direction=new T.Vector3(),steering=new T.Vector3(),palm=new T.Vector3(),segment=new T.Vector3()
+  const axis=new T.Vector3(),direction=new T.Vector3(),steering=new T.Vector3(),palm=new T.Vector3(),segment=new T.Vector3(),origin=new T.Vector3()
   let since=null,boostSince=null,lastRight=-Infinity,lastLeft=-Infinity
   function reset(){since=boostSince=null;lastRight=lastLeft=-Infinity}
   function sample(now,frame,ref,sources,eye,pointing=()=>true,changing=()=>false){
@@ -56,6 +56,7 @@ export function pointFlight(){
         const swing=T.MathUtils.smoothstep(direction.angleTo(axis),.05,.35)
         direction.lerp(axis,1-Math.exp((lastRight-now)/T.MathUtils.lerp(70,18,swing))).normalize()
       }
+      origin.copy(knuckle)
       right=true
     }
     // Do not thrust on a missing sample. Keep the dwell clock briefly so a
@@ -73,7 +74,7 @@ export function pointFlight(){
     // climb or dive. Keep the filter history independent of this correction.
     const lateral=T.MathUtils.smoothstep(Math.hypot(direction.x,direction.z),.18,.42)
     steering.set(direction.x*lateral,direction.y,direction.z*lateral).normalize()
-    return {direction:steering,boost:left&&boostSince!=null&&now-boostSince>=180}
+    return {direction:steering,origin,boost:left&&boostSince!=null&&now-boostSince>=180}
   }
   return {sample,reset,get pointing(){return since!=null}}
 }

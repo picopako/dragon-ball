@@ -48,7 +48,7 @@ export class Hud {
           <button data-el="start" class="start" disabled><span data-el="startLabel">正在召唤筋斗云 0%</span></button>
           <button data-el="desktopStart" class="secondary-start" hidden>桌面窗口预览</button>
         </div>
-        <p data-el="note" class="note">${TOUCH ? '支持触屏与头显全空间体验；当前已切换为触屏简化画质。' : '桌面浏览器使用键鼠操作，头显浏览器支持全空间手势 / 手柄 / 注视'}</p>
+        <p data-el="note" class="note">${TOUCH ? '支持触屏与头显全空间体验；当前已切换为触屏简化画质。' : '桌面浏览器使用键鼠操作，头显浏览器支持全空间手柄 / 手势'}</p>
         <label class="tier">画质 <select data-el="tier">
           ${TIER_OPTIONS}
         </select><span data-el="tierNow"></span></label>
@@ -118,7 +118,7 @@ export class Hud {
   /** 启动阶段（19.9 MB 资源加载期）立即呈现可见的全空间入口按钮与说明。 */
   xrDetected() {
     this.xrReady = true;
-    this.el.note.textContent = '检测到全空间头显：支持手势、手柄与注视交互，加载完成后点击即可进入全空间';
+    this.el.note.textContent = '检测到全空间头显：建议使用手柄，也支持手势；加载完成后点击即可进入全空间';
     if (!this.xrBtn && !this.xrLoadingBtn) {
       const placeholder = document.createElement('button');
       placeholder.type = 'button';
@@ -136,7 +136,7 @@ export class Hud {
     this.xrLoadingBtn = null;
     this.xrBtn = button;
     this.xrReady = true;
-    this.el.note.textContent = '全空间已就绪：手势（捏合/翻掌）→ 手柄（摇杆/扳机/侧键瞬移）→ 注视停留 1 秒';
+    this.el.note.textContent = '全空间已就绪：手柄左摇杆走、扳机瞬移；没有手柄时用食指指地面、捏合瞬移';
     if (!this.el.title.classList.contains('gone')) {
       this.el.xrPrimary.append(button);
       if (this.assetsReady) this.el.desktopStart.hidden = false;
