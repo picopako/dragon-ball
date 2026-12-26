@@ -34,7 +34,7 @@ export class Engine {
 
   resize() {
     if (this.renderer.xr.isPresenting) return;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.quality.now.dpr));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.quality.now.dpr) * this.quality.now.web);
     this.renderer.setSize(innerWidth, innerHeight, false);
     this.camera.aspect = innerWidth / innerHeight;
     // 竖屏时放宽视角，避免画面过窄

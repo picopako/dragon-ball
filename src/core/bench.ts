@@ -16,12 +16,13 @@ const VIEWS: readonly [name: string, x: number, y: number, z: number, yaw: numbe
   ['主殿前', 0, 603.4, 4, 0, 0.1],
   ['东侧回望', 48, 603, 20, 1.2, 0],
 ];
-/** 热身要够长：切机位后 GPU 升频约需几十帧。 */
-const WARM = 60;
 const SAMPLES = 120;
 /** 所有机位轮流测多轮：后台负载只会让某几轮变慢，不会让结果变快。 */
 const query = new URLSearchParams(location.search);
 const PASSES = +(query.get('passes') ?? 5);
+/** 预热：每个机位计时前先空跑 warm 帧；load 为这段时间里每帧额外重画的遍数，只为把 GPU 推到稳定频率，计时开始前停止。 */
+const WARM = +(query.get('warm') ?? 60);
+const LOAD = +(query.get('load') ?? 0);
 
 export interface BenchResult {
   view: string;
@@ -74,6 +75,7 @@ export class Bench {
   after() {
     this.frame++;
     if (this.frame === WARM) this.engine.perf.reset();
+    if (this.frame < WARM) for (let i = 0; i < LOAD; i++) (this.pair ? this.drawPair : () => this.engine.draw())();
     if (this.frame === WARM + SAMPLES && !this.done) {
       this.results[this.index % this.views.length].passes.push(this.engine.perf.report());
       this.frame = 0;
@@ -114,9 +116,10 @@ export class Bench {
     const size = target ?? renderer.domElement;
     return {
       TIER: quality.tier,
-      分辨率系数: target ? `scale ${now.scale}` : `不适用（scale 只作用于头显）；dpr ${renderer.getPixelRatio()}，上限 ${now.dpr}`,
+      分辨率系数: target ? `scale ${now.scale}` : `网页 ${now.web}，实际像素比 ${renderer.getPixelRatio()}（上限 ${now.dpr}）`,
       viewport: this.pair ? `${size.width / 2}×${size.height} ×2 眼` : `${size.width}×${size.height}`,
       画到: target ? `离屏目标 ${target.samples}x MSAA` : '网页画布',
+      预热: `${WARM} 帧${LOAD ? `，每帧多画 ${LOAD} 遍` : ''}`,
       画质: `post ${+now.post} bloom ${+(now.post && now.bloom)} ink ${+(now.post && now.ink)} shadow ${now.shadow} ibl ${+now.ibl} surface ${now.surface} puffs ${now.puffs} reach ${now.reach}`,
     };
   }

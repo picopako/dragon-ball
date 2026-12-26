@@ -1,4 +1,8 @@
-import { BackSide, Group, Mesh, Object3D, ShaderMaterial, Vector3 } from 'three';
+import {
+  BackSide, BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, MeshDepthMaterial, Object3D, ShaderMaterial, Sphere, Vector3,
+  type Material,
+} from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { damp, smoothstep, wrapAngle } from '../core/math';
 
 /** 描边在这段距离内按宽度收到零（米），不硬切，所以看不到描边突然消失。 */
@@ -11,12 +15,58 @@ const outline = () => new ShaderMaterial({
   vertexShader: /* glsl */ `
     uniform float uEdge;
     void main() {
-      vec4 p = modelViewMatrix * vec4(position, 1.0);
-      p.xyz += normalize(normalMatrix * normal) * clamp(-p.z * 0.0011, 0.0016, 0.016) * uEdge;
+      #include <beginnormal_vertex>
+      #include <begin_vertex>
+      vec4 p = modelViewMatrix * vec4(transformed, 1.0);
+      p.xyz += normalize(normalMatrix * objectNormal) * clamp(-p.z * 0.0011, 0.0016, 0.016) * uEdge;
       gl_Position = projectionMatrix * p;
     }`,
   fragmentShader: 'void main() { gl_FragColor = vec4(0.035, 0.022, 0.018, 1.0); }',
 });
+
+/**
+ * 把远景版的各部件并成一张网格：顶点记住自己属于哪个部件，着色器按部件矩阵摆放，动作与拆开时相同，绘制只要 1 次，描边再加 1 次。
+ * 不用 SkinnedMesh：它的骨骼矩阵存在贴图里、每帧要重新上传，两次新旧对比中 P95 多数机位更差（一次东侧回望 16.7 对 10.8 ms）；改走 uniform 数组后与拆开时持平。
+ * 部件网格留在场景图里只提供矩阵，不再绘制。lined 是要描边的部件，排在前面，描边取索引的前一段。
+ */
+function fuse(lined: Mesh[], plain: Mesh[], edge: Material, height: number) {
+  const parts = [...lined, ...plain];
+  const geometry = mergeGeometries(parts.map((mesh, id) => {
+    const g = mesh.geometry.clone();
+    return g.setAttribute('part', new BufferAttribute(new Float32Array(g.getAttribute('position').count).fill(id), 1));
+  }));
+  const border = new BufferGeometry();
+  for (const [name, a] of Object.entries(geometry.attributes)) border.setAttribute(name, a);
+  const count = lined.reduce((sum, mesh) => sum + mesh.geometry.index!.count, 0);
+  border.setIndex(new BufferAttribute(geometry.index!.array.slice(0, count), 1));
+  geometry.boundingSphere = border.boundingSphere = new Sphere(new Vector3(0, height / 2, 0), height);
+
+  const uParts = { value: parts.map(() => new Matrix4()) };
+  const posed = <T extends Material>(source: T): T => {
+    const m = source.clone() as T;
+    m.onBeforeCompile = (shader, renderer) => {
+      source.onBeforeCompile(shader, renderer);
+      shader.uniforms.uParts = uParts;
+      shader.vertexShader = `attribute float part;\nuniform mat4 uParts[${parts.length}];\n${shader.vertexShader}`
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = mat3(uParts[int(part)]) * objectNormal;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = (uParts[int(part)] * vec4(transformed, 1.0)).xyz;');
+    };
+    m.customProgramCacheKey = () => `fuse${parts.length}${source.customProgramCacheKey()}`;
+    return m;
+  };
+  const mesh = new Mesh(geometry, posed(parts[0].material as Material));
+  const line = new Mesh(border, posed(edge) as ShaderMaterial);
+  mesh.customDepthMaterial = posed(new MeshDepthMaterial());
+  mesh.castShadow = mesh.receiveShadow = true;
+  const inverse = new Matrix4();
+  // 描边可能先于本体绘制，两者都要更新，否则描边会慢一帧
+  mesh.onBeforeRender = line.onBeforeRender = mesh.onBeforeShadow = () => {
+    inverse.copy(mesh.matrixWorld).invert();
+    parts.forEach((part, i) => uParts.value[i].multiplyMatrices(inverse, part.matrixWorld));
+  };
+  for (const part of parts) part.visible = false;
+  return { mesh, line };
+}
 
 /**
  * 角色：没有骨骼，靠部件绕枢轴转动。部件约定见 tools/blender/characters.py：
@@ -48,15 +98,25 @@ export class Actor {
         if (part) this.parts[part as keyof typeof this.parts] = o;
       }
     });
+    const bare = (mesh: Mesh) => [this.parts.eyes, this.parts.mouth, this.parts.lips, this.parts.fine].includes(mesh.parent!);
+    const low = meshes.filter((mesh) => mesh.name.endsWith('_far'));
     for (const mesh of meshes) {
-      const low = mesh.name.endsWith('_far');
-      mesh.visible = !low;
+      if (low.includes(mesh)) continue;
       mesh.castShadow = mesh.receiveShadow = true;
-      (low ? this.distant : this.detailed).push(mesh);
-      if ([this.parts.eyes, this.parts.mouth, this.parts.lips, this.parts.fine].includes(mesh.parent!)) continue;
+      this.detailed.push(mesh);
+      if (bare(mesh)) continue;
       const line = new Mesh(mesh.geometry, this.edge);
       this.lines.push(line);
       mesh.add(line);
+    }
+    if (low.length) {
+      const { mesh, line } = fuse(low.filter((m) => !bare(m)), low.filter(bare), this.edge, height);
+      line.material.uniforms.uEdge = this.edge.uniforms.uEdge; // 渐隐量与近景描边共用
+      this.distant.push(mesh);
+      this.lines.push(line);
+      mesh.add(line);
+      mesh.visible = false;
+      this.root.add(mesh);
     }
   }
 

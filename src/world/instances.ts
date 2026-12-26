@@ -2,7 +2,7 @@ import { DynamicDrawUsage, InstancedMesh, Matrix4, Vector3, type BufferGeometry,
 
 /** 各类实例的 LOD 切换距离与剔除距离（米，High 档）。未列出的只做视野剔除。 */
 const RANGES: Record<string, readonly [lod: number, cull: number]> = {
-  baluster_plaster: [16, 170], railpost_plaster: [Infinity, 420], shrub_leaf: [22, 260], palm_leaf: [40, Infinity],
+  baluster_plaster: [16, 170], railpost_plaster: [Infinity, 420], shrub_leaf: [18, 260], palm_leaf: [30, Infinity],
   topiary_leaf: [30, 420], pot_plaster: [Infinity, 260], lamp_plaster: [Infinity, 260], lamp_glow: [Infinity, 420],
   towerband_plaster: [40, 700], towerrelief_plaster: [Infinity, 320], towerpost_plaster: [16, 130],
   cypress_leaf: [34, Infinity], fern_leaf: [Infinity, 190], tuft_leaf: [Infinity, 62], flower_leaf: [Infinity, 80], bush_leaf: [Infinity, 260],

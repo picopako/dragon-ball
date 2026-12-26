@@ -21,6 +21,39 @@ const median = (a) => { const s = [...a].sort((x, y) => x - y), n = s.length; re
 const load = () => execSync('ps -Ao pid,%cpu,comm -r | head -8', { encoding: 'utf8' }).trim().split('\n').slice(1)
   .map((l) => { const [, pid, cpu, name] = /^\s*(\d+)\s+([\d.]+)\s+(.*)$/.exec(l); return `${name.split('/').at(-1)}(${pid}) ${cpu}%`; }).join('，');
 
+/**
+ * 头显升空：固定机位都是第一人称，看不到小悟空，这一段单独数面数与绘制次数（不计时）。
+ * 走完整条航线，用头显的跟随镜头、100° 视野，头部朝左 40°、正前、右 40° 各画一次，单眼数乘 2。
+ */
+const ascentPeak = () => {
+  const { engine, game } = window.__game, { renderer, camera } = engine, { info } = renderer, { rig } = game;
+  let now = 0, turn = 0;
+  const peak = { calls: 0, triangles: 0, frames: 0 };
+  const step = (n, dt) => { for (let i = 0; i < n; i++) game.update(dt, now += dt); };
+  renderer.setAnimationLoop(null);
+  document.querySelector('button').click();
+  step(90, 1 / 60);
+  game.wide = true;
+  rig.thirdPerson = (dt, nimbus) => rig.follow(dt, nimbus, 0);
+  const settle = rig.update.bind(rig);
+  rig.update = (dt) => { settle(dt); camera.rotateY(turn); camera.updateMatrixWorld(); };
+  info.autoReset = false;
+  while (game.mode === 'ascent' && peak.frames < 6000) {
+    for (turn of [-0.7, 0, 0.7]) {
+      step(1, 1 / 600);
+      Object.assign(camera, { fov: 100, aspect: 1 }).updateProjectionMatrix();
+      info.reset();
+      renderer.render(engine.scene, camera);
+      peak.calls = Math.max(peak.calls, info.render.calls * 2);
+      peak.triangles = Math.max(peak.triangles, info.render.triangles * 2);
+      peak.frames++;
+    }
+    turn = 0;
+    step(14, 1 / 60);
+  }
+  return peak;
+};
+
 const { browser, url, close } = await open(['--disable-frame-rate-limit', '--disable-gpu-vsync']);
 const { check, finish } = checker();
 try {
@@ -71,6 +104,16 @@ try {
       check(`纹理显存 ≤ ${BUDGET.textureMB} MB`, textures <= BUDGET.textureMB, `${textures.toFixed(1)} MB`);
     }
     check('无异常', errors.length === 0, errors.join(' | ').slice(0, 300));
+    await page.close();
+  }
+  for (const tier of ['high', 'medium', 'low'].filter((t) => only.every((k) => `头显升空 ${t}`.includes(k)))) {
+    const page = await browser.newPage({ viewport: { width: 640, height: 640 } });
+    await page.goto(`${url}?debug&quality=${tier}${tier === 'high' ? '&tweak=post:0' : ''}`);
+    await page.waitForFunction(() => window.__game, null, { timeout: 60000 });
+    const peak = await page.evaluate(ascentPeak);
+    console.log(`\n■ 头显升空 ${tier}（第三人称，含小悟空与阴影，双眼合计，只计数不计时，${peak.frames} 帧）`);
+    check(`draw call ≤ ${BUDGET.calls}`, peak.frames > 300 && peak.calls <= BUDGET.calls, `最多 ${peak.calls}`);
+    check(`三角面 ≤ ${BUDGET.triangles / 10000} 万`, peak.frames > 300 && peak.triangles <= BUDGET.triangles, `最多 ${(peak.triangles / 1000).toFixed(0)}k`);
     await page.close();
   }
 } finally {

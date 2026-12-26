@@ -12,6 +12,8 @@ export interface Tier {
   msaa: boolean;
   /** 网页模式的像素比上限。 */
   dpr: number;
+  /** 网页模式的分辨率系数，乘在像素比上；头显用 scale，两者互不影响。 */
+  web: number;
   /** 阴影贴图边长；0 表示不开阴影。 */
   shadow: number;
   /** 天光环境贴图（所有材质的环境补光）与塔下云海。 */
@@ -33,9 +35,9 @@ export interface Tier {
 }
 
 export const TIERS: Record<TierName, Tier> = {
-  low: { label: 'Low', scale: 0.72, foveation: 0.8, msaa: false, dpr: 1, shadow: 0, ibl: false, surface: 0, post: false, samples: 0, bloom: false, ink: false, anisotropy: 2, puffs: 0.3, reach: 0.6 },
-  medium: { label: 'Medium', scale: 0.8, foveation: 0.6, msaa: true, dpr: 1.25, shadow: 1024, ibl: false, surface: 1, post: false, samples: 0, bloom: false, ink: false, anisotropy: 4, puffs: 0.6, reach: 0.8 },
-  high: { label: 'High', scale: 0.85, foveation: 0.5, msaa: true, dpr: 1.5, shadow: 2048, ibl: true, surface: 1, post: true, samples: 0, bloom: true, ink: true, anisotropy: 8, puffs: 0.8, reach: 1 },
+  low: { label: 'Low', scale: 0.72, foveation: 0.8, msaa: false, dpr: 1, web: 1, shadow: 0, ibl: false, surface: 0, post: false, samples: 0, bloom: false, ink: false, anisotropy: 2, puffs: 0.3, reach: 0.6 },
+  medium: { label: 'Medium', scale: 0.8, foveation: 0.6, msaa: true, dpr: 1.25, web: 1, shadow: 1024, ibl: false, surface: 1, post: false, samples: 0, bloom: false, ink: false, anisotropy: 4, puffs: 0.6, reach: 0.8 },
+  high: { label: 'High', scale: 0.85, foveation: 0.5, msaa: true, dpr: 1.5, web: 0.9, shadow: 2048, ibl: true, surface: 1, post: true, samples: 0, bloom: true, ink: true, anisotropy: 8, puffs: 0.8, reach: 1 },
 };
 
 /**

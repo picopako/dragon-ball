@@ -185,7 +185,7 @@ export class Clouds {
           #include <colorspace_fragment>
         }`,
     });
-    const mesh = new Mesh(polarGrid(104, 150, 10, 4950), material);
+    const mesh = new Mesh(polarGrid(92, 136, 10, 4950), material);
     mesh.position.y = SEA_BASE;
     mesh.frustumCulled = false;
     mesh.renderOrder = 50;
