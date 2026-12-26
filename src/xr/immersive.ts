@@ -1,15 +1,16 @@
 import {
-  BackSide, CanvasTexture, Group, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, Quaternion, SphereGeometry,
-  SRGBColorSpace, Vector3,
+  BackSide, CanvasTexture, Euler, Group, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, Quaternion,
+  SphereGeometry, SRGBColorSpace, Vector3,
 } from 'three';
 import type { Engine } from '../core/engine';
 import type { Input } from '../core/input';
 import { damp } from '../core/math';
 import { Governor } from '../core/quality';
 import type { Caption, Hud } from '../ui/hud';
-import type { View } from '../world/world';
+import type { View, World } from '../world/world';
 import { createGloves } from './gloves.mjs';
-import { installXR, type XRState } from './pico.mjs';
+import { installXR, type XRInputMode, type XRState } from './pico.mjs';
+import { WorldInteract, type WorldInteractContext } from './world-interact';
 
 /** 两眼视野合并后的半对角线，取常见头显的上限。 */
 const HALF_ANGLE = 1.15;
@@ -51,38 +52,88 @@ class Slate {
   }
 }
 
-/** 全空间模式：会话与手势来自移植的 pico.mjs，这里负责输入映射、字幕、白雾与统计面板。 */
+const MODE_BANNER: Record<XRInputMode, string> = {
+  hand: '手势模式 · 捏合选中 · 翻掌 1 秒开菜单 · 食指指向前进',
+  controller: '手柄模式 · 扳机选中/前进 · 摇杆移动 · 按住侧键瞬移 · A/X 开菜单',
+  gaze: '注视模式 · 凝视目标或地面 1 秒选中/瞬移 · 看右下角徽记开菜单',
+  head: '头瞄模式 · 凝视目标或地面 1 秒选中/瞬移 · 看右下角徽记开菜单',
+};
+
+/** 全空间模式：会话、降级链（手势→手柄→注视）、世界交互与瞬移、头显内字幕和统计面板。 */
 export class Immersive {
   readonly state: XRState;
+  readonly interact: WorldInteract;
   private readonly overlay = new Group();
   private readonly mist: Mesh<SphereGeometry, MeshBasicMaterial>;
-  private readonly caption = new Slate(1024, 300, 1.15, new Vector3(0, -0.54, -1.55));
-  private readonly stats = new Slate(640, 392, 0.62, new Vector3(-0.42, 0.42, -1.5));
+  /** 字幕位于视线下方 1.75 m，水平归零平滑跟随，不糊脸也不倾斜。 */
+  private readonly caption = new Slate(1024, 300, 1.18, new Vector3(0, -0.50, -1.75));
+  private readonly status = new Slate(1024, 108, 1.05, new Vector3(0, 0.48, -1.75));
+  private readonly stats = new Slate(640, 392, 0.62, new Vector3(-0.46, 0.44, -1.6));
   private readonly facing = new Quaternion();
+  private readonly targetFacing = new Quaternion();
+  private readonly euler = new Euler(0, 0, 0, 'YXZ');
   private readonly view: View = { position: new Vector3(), forward: new Vector3(), halfAngle: HALF_ANGLE };
+  private lastMode: XRInputMode | null = null;
+  private statusUntil = 0;
+  /** 首次从标题页进入全空间时展示 3D 欢迎/模式选择面板（对齐 starflight）。 */
+  choosing = false;
+  private walkMode = false;
 
-  constructor(private readonly engine: Engine, private readonly input: Input, private readonly hud: Hud, onEnter: () => void, onLeave: () => void) {
+  constructor(
+    private readonly engine: Engine,
+    world: World,
+    private readonly input: Input,
+    private readonly hud: Hud,
+    onEnter: () => boolean,
+    onLeave: () => void,
+    onChooseMode: (mode: 'ascent' | 'walk') => void,
+    onPortalShortcut?: () => void,
+    onSkipOrStats?: () => void,
+  ) {
     const { quality, scene, renderer, camera } = engine;
+    this.interact = new WorldInteract(world);
     this.mist = new Mesh(new SphereGeometry(0.6, 16, 12),
       new MeshBasicMaterial({ color: '#fdfbf5', side: BackSide, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
     this.mist.frustumCulled = false;
     this.mist.renderOrder = 9000;
-    this.overlay.add(this.mist, this.caption.mesh, this.stats.mesh);
+    this.overlay.add(this.mist, this.caption.mesh, this.status.mesh, this.stats.mesh, this.interact.group);
     this.state = installXR(renderer, scene, camera, {
       title: '天神殿',
       colors: ['#132a52', '#ffb545', '#fff8e8'],
       sides: 32,
       icon: 'M-30 12 Q-44 -8 -22 -12 Q-14 -32 6 -24 Q24 -30 28 -10 Q46 -4 34 12 Z',
-      hint: '抬右手食指指向前进 · 左手捏合交谈',
-      controllerHint: '左摇杆移动 · 扳机前进 · B/Y 交谈 · 按下摇杆召唤筋斗云',
+      hint: '捏合选中或瞬移 · 翻掌 1 秒开菜单 · 右手食指指向前进',
+      controllerHint: '左摇杆移动 · 扳机选中/前进 · 侧键瞬移 · B/Y 交谈 · 摇杆按下唤云',
+      gazeHint: '凝视目标或地面 1 秒选中/瞬移 · 看右下角徽记开菜单',
       actions: [
         ['筋斗云\n召唤 / 下云', () => input.trigger('nimbus')],
-        ['跳到神殿\n升空途中', () => input.trigger('skip')],
-        ['帧率面板\n显示 / 隐藏', () => input.trigger('stats')],
+        ['精神时光屋\n进入 / 返回', () => onPortalShortcut?.()],
+        ['跳到神殿\n或帧率面板', () => (onSkipOrStats ? onSkipOrStats() : input.trigger('skip'))],
       ],
+      choosing: () => this.choosing,
+      page: () => (this.choosing ? {
+        title: '天神殿 · 全空间体验',
+        choice: [
+          '乘筋斗云沿卡林塔盘旋升空，途经卡林仙人抵达神殿',
+          '直接落在天神殿广场，1:1 漫步、瞬移与进出时光屋',
+        ],
+        actions: [
+          ['筋斗云启程', () => { this.choosing = false; onChooseMode('ascent'); }],
+          ['直达天神殿', () => { this.choosing = false; onChooseMode('walk'); }],
+          ['', () => undefined],
+        ],
+      } : {
+        title: '天神殿',
+        actions: [
+          ['筋斗云\n召唤 / 下云', () => input.trigger('nimbus')],
+          ['精神时光屋\n进入 / 返回', () => onPortalShortcut?.()],
+          ['跳到神殿\n或帧率面板', () => (onSkipOrStats ? onSkipOrStats() : input.trigger('skip'))],
+        ],
+      }),
       entryParent: hud.xrSlot,
       gloves: createGloves(),
       quality: quality.now,
+      onAvailable: (btn) => hud.xrAvailable(btn),
       watch: (_, apply) => new Governor([
         () => { quality.thin(); apply.foveation(Math.max(0.8, quality.now.foveation)); },
         () => { quality.thin(); apply.foveation(1); },
@@ -91,17 +142,23 @@ export class Immersive {
       dismiss: () => true,
       enter: () => {
         scene.add(this.overlay);
+        hud.setImmersive(true);
         engine.perf.reset();
         engine.perf.restart();
         this.samples = null;
-        onEnter();
+        this.lastMode = null;
+        this.statusUntil = performance.now() + 7000;
+        this.choosing = onEnter();
       },
       leave: () => {
+        this.choosing = false;
         this.overlay.removeFromParent();
+        this.interact.reset();
+        hud.setImmersive(false);
         this.release();
         engine.perf.reset();
         onLeave();
-        setTimeout(() => engine.resize()); // 等 three 先恢复画布
+        setTimeout(() => engine.resize());
       },
       release: () => this.release(),
     });
@@ -111,23 +168,42 @@ export class Immersive {
     return this.state.active;
   }
 
+  get eyeHeight() {
+    return this.state.eyeHeight;
+  }
+
+  get inputMode() {
+    return this.state.inputMode;
+  }
+
   private release() {
     this.input.drive = null;
+    this.interact.reset();
   }
 
   /** 读取头显姿态并写入统一输入。返回 false 表示本帧没有有效姿态。 */
   begin(now: number, frame?: XRFrame) {
     const { state, input } = this;
     if (!state.begin(now, frame)) return false;
-    // 转身量并入角色朝向；俯仰只由真实头部决定，减少眩晕
+    if (state.inputMode !== this.lastMode) {
+      this.lastMode = state.inputMode;
+      this.statusUntil = now + 6000;
+    }
     input.lookX += state.turn;
     state.turn = state.pitch = 0;
     const d = state.rayDirection;
+    // 步行模式下手柄扳机专用于世界射线选中（移动靠左摇杆、瞬移靠侧键），不再误触前冲；
+    // 骑云模式下若瞄准世界可交互物同样抑制前冲。
+    const suppressThrust = state.inputMode === 'controller' && state.triggerHeld && (this.walkMode || this.interact.aimingInteractable);
     input.drive = {
-      x: state.steer, y: state.thrust, lift: state.lift, boost: state.grip,
-      yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(Math.max(-1, Math.min(1, d.y))),
+      x: state.steer,
+      y: suppressThrust ? 0 : state.thrust,
+      lift: state.lift,
+      boost: state.grip,
+      yaw: Math.atan2(-d.x, -d.z),
+      pitch: Math.asin(Math.max(-1, Math.min(1, d.y))),
     };
-    if (state.pressed) input.trigger('interact');
+    if (state.pressed && !this.interact.aimed) input.trigger('interact');
     if (state.quick) input.trigger('nimbus');
     return true;
   }
@@ -145,22 +221,42 @@ export class Immersive {
     return this.view;
   }
 
-  /** 更新头显内的字幕、白雾与统计面板。 */
-  present(dt: number, mist: number) {
+  /** 更新场景可交互物体射线拾取、注视停留选中与地面瞬移。 */
+  updateInteract(now: number, ctx: WorldInteractContext) {
+    this.walkMode = ctx.mode === 'walk';
+    this.interact.update(now, this.state, ctx);
+  }
+
+  /** 更新头显内的字幕、输入模式提示、白雾与统计面板。 */
+  present(dt: number, now: number, mist: number) {
     const { state, hud } = this;
-    this.facing.slerp(state.orientation, damp(7, dt));
+    // 水平归零（z=0），避免歪头导致字幕斜着糊在眼前
+    this.euler.setFromQuaternion(state.orientation, 'YXZ');
+    this.euler.z = 0;
+    this.euler.x = Math.max(-0.45, Math.min(0.45, this.euler.x));
+    this.targetFacing.setFromEuler(this.euler);
+    this.facing.slerp(this.targetFacing, damp(7, dt));
+
     this.mist.position.copy(state.head);
     this.mist.material.opacity = mist;
     this.mist.visible = mist > 0.01;
     this.caption.place(state.head, this.facing);
+    this.status.place(state.head, this.facing);
     this.stats.place(state.head, this.facing);
-    const c = state.menu ? null : hud.caption(state.source === 'controller' ? '按 B / Y' : '左手捏合');
+
+    const keyHint = state.inputMode === 'controller' ? '按扳机或 B/Y '
+      : state.inputMode === 'hand' ? '捏合' : '凝视 1 秒';
+    const c = state.menu ? null : hud.caption(keyHint);
     this.caption.show(c ? `${c.who}|${c.line}|${c.more}` : '', (g) => paintCaption(g, c!));
+
+    const showStatus = !state.menu && now < this.statusUntil;
+    const banner = showStatus ? MODE_BANNER[state.inputMode] : '';
+    this.status.show(banner, (g) => paintStatus(g, banner));
+
     const text = hud.showStats ? hud.statsText : '';
     this.stats.show(text, (g) => paintStats(g, text));
   }
 
-  /** 会话图层的采样数，画过一帧后读一次；null 表示还没读到。 */
   private samples: number | null = null;
 
   draw = () => {
@@ -170,10 +266,6 @@ export class Immersive {
     this.samples = gl.getParameter(gl.SAMPLES);
   };
 
-  /**
-   * 图层实际值。注视点必须直接读图层的 fixedFoveation：three 的 getFoveation() 只会返回请求值，
-   * 浏览器不支持时照样报数。图层属性为 null / undefined 即未生效。
-   */
   layerText() {
     const { renderer, quality } = this.engine;
     const layer = renderer.xr.getBaseLayer() as Partial<XRWebGLLayer & XRProjectionLayer> | null;
@@ -182,7 +274,7 @@ export class Immersive {
     const level = layer.fixedFoveation;
     const direct = renderer.getContext().getExtension('WEBGL_multisampled_render_to_texture');
     return `${projection ? '投影层' : 'GL层'} ${layer.textureWidth ?? layer.framebufferWidth}x${layer.textureHeight ?? layer.framebufferHeight} AA${this.samples ?? '—'}${projection ? (direct ? ' 片上解析' : ' 显式解析') : ''}`
-      + `\n注视点 实际 ${level === null || level === undefined ? '无（未生效）' : level.toFixed(2)} / 请求 ${quality.now.foveation}`;
+      + `\n空间 ${this.state.referenceSpaceType} · 输入 ${this.state.inputMode} · 注视点 ${level === null || level === undefined ? '无' : level.toFixed(2)}/${quality.now.foveation}`;
   }
 
   watch(ms: number, busy: boolean) {
@@ -212,10 +304,13 @@ function paintCaption(g: CanvasRenderingContext2D, { who, line, more }: Caption)
   if (row) lines.push(row);
   const top = who ? 74 : 24;
   const height = top + lines.length * 58 + (more ? 50 : 16);
-  g.fillStyle = 'rgba(19, 42, 82, 0.86)';
+  g.fillStyle = 'rgba(19, 42, 82, 0.88)';
   g.beginPath();
   g.roundRect(4, 4, 1016, Math.min(292, height), 28);
   g.fill();
+  g.lineWidth = 3;
+  g.strokeStyle = 'rgba(255, 181, 69, 0.7)';
+  g.stroke();
   g.textBaseline = 'top';
   g.textAlign = 'center';
   if (who) {
@@ -231,6 +326,21 @@ function paintCaption(g: CanvasRenderingContext2D, { who, line, more }: Caption)
     g.font = '30px system-ui, sans-serif';
     g.fillText(more, 512, top + Math.min(3, lines.length) * 58 + 2);
   }
+}
+
+function paintStatus(g: CanvasRenderingContext2D, text: string) {
+  g.fillStyle = 'rgba(19, 42, 82, 0.84)';
+  g.beginPath();
+  g.roundRect(8, 8, 1008, 92, 46);
+  g.fill();
+  g.lineWidth = 3;
+  g.strokeStyle = '#ffb545';
+  g.stroke();
+  g.fillStyle = '#fff8e8';
+  g.font = '600 32px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, 512, 54, 960);
 }
 
 function paintStats(g: CanvasRenderingContext2D, text: string) {
