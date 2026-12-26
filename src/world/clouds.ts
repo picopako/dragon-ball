@@ -25,6 +25,18 @@ const PALETTE = /* glsl */ `
     return mix(mix(low, WARM * 1.12, smoothstep(0.0, 0.45, light) * 0.75), LIGHT, smoothstep(0.18, 0.95, light));
   }`;
 
+/** 云海漩涡：以神殿为中心的三条对数螺旋臂，角度 = 臂序号 × 120° + TWIST × ln(离中心距离 / 100)，臂与圆周夹角 atan(1/2) ≈ 27°；再小看着就是一道道横条。云垛与云海起伏共用这组数。 */
+const ARMS = 3, TWIST = 2;
+
+/** 云海表面：高度与漩涡强弱。云垛也用它算脚下的高度，才能贴着云面。 */
+const SEA_SHAPE = /* glsl */ `
+  // x：臂脊为 1、沟底为 0；y：漩涡的作用强度，碗底正下方与远处渐弱
+  vec2 vortex(vec2 p, float ripple) {
+    float d = max(length(p), 1.0);
+    float phase = ${ARMS.toFixed(1)} * (atan(p.y, p.x) - ${TWIST.toFixed(2)} * log(d / 100.0)) + (ripple - 0.5) * 1.6;
+    return vec2(0.5 + 0.5 * cos(phase), smoothstep(60.0, 150.0, d) * (1.0 - smoothstep(1800.0, 3200.0, d)));
+  }`;
+
 /** 以镜头为中心的极坐标网格：近处细、远处粗，直达地平线。 */
 function polarGrid(rings: number, segments: number, inner: number, outer: number) {
   const position = [0, 0, 0], index: number[] = [];
@@ -54,7 +66,7 @@ const RIBBON = [
   [23, 69, -10.5, 4.4], [15, 68.5, -8, 4.0], [10, 67.5, -4.5, 3.4], [8, 65.5, -0.5, 2.8], [10, 62.5, 2.2, 2.1], [14, 59.5, 2.8, 1.3],
 ] as const;
 
-interface Puff { x: number; y: number; z: number; size: number; cell: number; alpha: number; /** 1 = 只在塔顶高度附近出现 */ high: number; /** 1 = 筋斗云带：偏金色，离得近也不淡出 */ gold?: number }
+interface Puff { x: number; y: number; z: number; size: number; cell: number; alpha: number; /** 1 = 只在塔顶高度附近出现 */ high: number; /** 0 普通积云；1 筋斗云带：偏金色，离得近也不淡出；2 漩涡臂：y 相对云面 */ kind?: number }
 
 /** 一组朝向镜头的积云面片：六向光照贴图按太阳方向混合，远处先画。 */
 class PuffField {
@@ -87,7 +99,7 @@ class PuffField {
     this.lastCount = count;
     const d2 = (p: Puff) => (p.x - camera.x) ** 2 + (p.y - camera.y) ** 2 + (p.z - camera.z) ** 2;
     this.puffs.slice(0, count).sort((a, b) => d2(b) - d2(a)).forEach((p, i) => {
-      this.data.set([p.x, p.y, p.z, p.size, p.cell, p.alpha, p.high, p.gold ?? 0], i * 8);
+      this.data.set([p.x, p.y, p.z, p.size, p.cell, p.alpha, p.high, p.kind ?? 0], i * 8);
     });
     this.buffer.needsUpdate = true;
     this.mesh.geometry.instanceCount = count;
@@ -125,7 +137,7 @@ export class Clouds {
     this.sheet = this.makeSheet();
     const material = this.puffMaterial();
     const ribbon = this.ribbon();
-    this.above = new PuffField([...ribbon, ...this.scatterAbove(270)], material, ribbon.length);
+    this.above = new PuffField([...ribbon, ...this.scatterAbove()], material, ribbon.length);
     this.below = new PuffField(this.scatterBelow(140), material);
     this.mask = tier.post && tier.ink ? new PuffField(ribbon, this.maskMaterial(material)) : null;
     if (this.mask) {
@@ -143,6 +155,7 @@ export class Clouds {
         uniform float uTime, uWarm;
         uniform vec3 uHead;
         varying vec3 vPos;
+        ${SEA_SHAPE}
         void main() {
           vec4 w = modelMatrix * vec4(position, 1.0);
           float dist = length(position.xz);
@@ -150,7 +163,9 @@ export class Clouds {
           vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
           float near = textureLod(uSea, (w.xz + drift) / 900.0, lod).r;
           float wide = textureLod(uSea, (w.xz + drift) / 3100.0 + 0.37, 5.0).r;
-          w.y += (near * mix(64.0, 50.0, uWarm) * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0) * mix(0.3, 1.0, uWarm); // 塔下那层压平，否则俯看像雪山
+          w.y += (near * mix(64.0, 50.0, uWarm) * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * mix(120.0, 70.0, uWarm)) * mix(0.3, 1.0, uWarm); // 塔下那层压平，否则俯看像雪山
+          vec2 swirl = vortex(w.xz, wide);
+          w.y += uWarm * swirl.y * (swirl.x - 0.55) * 34.0;
           // 镜头附近压低云面，贴着云飞时不会钻进网格里
           w.y = min(w.y, uHead.y - 9.0 + dist * 0.16);
           vPos = w.xyz;
@@ -162,6 +177,7 @@ export class Clouds {
         uniform vec3 uSun, uHead;
         varying vec3 vPos;
         ${PALETTE}
+        ${SEA_SHAPE}
         void main() {
           vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
           vec2 p = vPos.xz + drift;
@@ -170,7 +186,8 @@ export class Clouds {
           vec3 view = vPos - uHead;
           float dist = length(view);
           view /= max(dist, 1.0);
-          float light = near.g * mix(0.75, 1.25, wide.g);
+          // 500～1600 m 渐换成模糊的明暗，远处不剩碎斑，只看得见臂
+          float light = mix(near.g, textureLod(uSea, p / 900.0, 4.0).g, smoothstep(500.0, 1600.0, dist)) * mix(0.75, 1.25, wide.g);
           float open = near.b;
           // 小一号的同类团块骑在大团上，花椰菜状的层次由它给（概念图 03）
           vec4 fine = texture2D(uSea, p / 171.0 + 0.21, 1.6);
@@ -181,12 +198,18 @@ export class Clouds {
           // 团块之间的沟压暗、偏冷，亮面才有前后层次（概念图 03）
           float soft = textureLod(uSea, p / 900.0, 4.2).r;
           float gap = uWarm * (1.0 - smoothstep(0.16, 0.50, soft * 0.65 + near.r * 0.35));
+          // 漩涡：臂脊提亮，沟谷压暗
+          vec2 swirl = vortex(vPos.xz, wide.r);
+          float groove = uWarm * swirl.y * (1.0 - smoothstep(0.15, 0.75, swirl.x));
+          // 臂面整片受光、沟谷整片入影，碎斑才不会盖过旋臂的走向
+          light = mix(light, mix(light * 0.12, max(light, 0.55) + 0.08, smoothstep(0.30, 0.68, swirl.x)), 0.8 * uWarm * swirl.y);
+          gap = max(gap * (1.0 - 0.7 * swirl.y * swirl.x), groove);
           // 神殿投在云上的影子
           vec2 fall = (vPos.xz + uSun.xz / uSun.y * (${LOOKOUT_Y.toFixed(1)} - vPos.y)) / 66.0;
           light *= mix(1.0, mix(0.42, 1.0, smoothstep(0.72, 1.25, length(fall))), uWarm);
           vec3 col = cloudColor(light, 0.25 + 0.5 * wide.r) * mix(0.84, 1.0, smoothstep(0.1, 0.6, open));
           col *= mix(vec3(0.97, 0.98, 1.0), vec3(1.04, 0.94, 0.74), uWarm); // 云上午后暖光（概念图 03 的奶油金），塔顶偏白
-          col *= mix(vec3(1.0), vec3(0.72, 0.71, 0.88), gap * (1.0 - 0.6 * smoothstep(700.0, 2600.0, dist)));
+          col *= mix(vec3(1.0), vec3(0.52, 0.50, 0.66), gap * (1.0 - 0.6 * smoothstep(700.0, 2600.0, dist)));
           // 逆光看去，薄的云顶透出金边
           float back = pow(max(dot(view, normalize(uSun * vec3(1.0, 0.35, 1.0))), 0.0), 3.0);
           col += vec3(0.95, 0.66, 0.34) * back * smoothstep(0.45, 0.85, near.r) * (1.0 - near.g) * 0.5;
@@ -214,14 +237,22 @@ export class Clouds {
       uniforms: this.shared,
       vertexShader: /* glsl */ `
         attribute vec4 aPlace, aLook;
+        uniform sampler2D uSea;
         uniform vec3 uSun, uHead;
         uniform float uTime;
         varying vec2 vUv, vCellUv;
         varying vec3 vSun, vWorld;
         varying float vAlpha, vFlip, vGold;
+        ${SEA_SHAPE}
         void main() {
-          vGold = aLook.w;
+          vGold = 1.0 - step(1.5, aLook.w) - step(aLook.w, 0.5);
           vec3 c = aPlace.xyz;
+          if (aLook.w > 1.5) { // 漩涡臂上的云垛贴着云面
+            vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
+            float wide = textureLod(uSea, (c.xz + drift) / 3100.0 + 0.37, 5.0).r;
+            vec2 swirl = vortex(c.xz, wide);
+            c.y += ${SEA_BASE.toFixed(1)} + textureLod(uSea, (c.xz + drift) / 900.0, 4.0).r * 50.0 + wide * 70.0 + swirl.y * (swirl.x - 0.55) * 34.0;
+          }
           c.xz += vec2(sin(uTime * 0.013 + c.x), cos(uTime * 0.011 + c.z)) * aPlace.w * 0.05;
           vec3 f = normalize(uHead - c);
           vec3 r = normalize(cross(vec3(0.0, 1.0, 0.0), f));
@@ -297,7 +328,7 @@ export class Clouds {
   private ribbon() {
     const rnd = seeded(41), puffs: Puff[] = [], steps = 64;
     const curve = new CatmullRomCurve3(RIBBON.map(([a, d, y]) => new Vector3(-Math.sin((a * Math.PI) / 180) * d, LOOKOUT_Y + y, Math.cos((a * Math.PI) / 180) * d)));
-    const add = (p: Vector3, size: number, alpha: number) => puffs.push({ x: p.x, y: p.y - size * 0.3, z: p.z, size, cell: Math.floor(rnd() * 16), alpha, high: 0, gold: 1 });
+    const add = (p: Vector3, size: number, alpha: number) => puffs.push({ x: p.x, y: p.y - size * 0.3, z: p.z, size, cell: Math.floor(rnd() * 16), alpha, high: 0, kind: 1 });
     for (let i = 0; i <= steps; i++) {
       const u = i / steps, k = Math.min(Math.floor(u * (RIBBON.length - 1)), RIBBON.length - 2), f = u * (RIBBON.length - 1) - k;
       const p = curve.getPoint(u), wide = (RIBBON[k][3] * (1 - f) + RIBBON[k + 1][3] * f) * (0.8 + rnd() * 0.6);
@@ -309,18 +340,30 @@ export class Clouds {
     return puffs;
   }
 
-  /** 云上：天际云墙、中景云垛、碗底附近的几缕薄云。交错排列，低档截取前若干朵时三类都有。 */
-  private scatterAbove(count: number) {
-    const rnd = seeded(17);
-    return Array.from({ length: count }, (_, i): Puff => {
-      const kind = i % 6, u = i / count, out = 100 + 1700 * u ** 1.35 + rnd() * 60;
-      // 中景云垛排成绕神殿的三条螺旋臂，臂间露出云海的暗谷；天际云墙与碗底薄云仍均匀分布
-      const a = kind > 1 ? (i % 3) * 2.0944 + 2.3 * Math.log(out / 100) + (rnd() - 0.5) * 0.75 : i * 2.39996 + rnd() * 0.9;
-      const [d, size, y, alpha] = kind === 0 ? [2000 + rnd() * 2100, 200 + rnd() * 330, SEA_BASE + 84, 1]
-        : kind === 1 && u < 0.5 ? [84 + rnd() * 60, 40 + rnd() * 34, 508 + rnd() * 30, 0.85]
-          : [out, 92 + out * 0.15 + rnd() * 70, SEA_BASE + 30 + rnd() * 36, 1];
-      return { x: Math.cos(a) * d, y, z: Math.sin(a) * d, size, cell: Math.floor(rnd() * 16), alpha, high: 0 };
-    });
+  /** 云上：漩涡臂上的小云垛、天际云墙、碗底附近的几缕薄云。交错排列，低档截取前若干朵时三类都有。 */
+  private scatterAbove() {
+    const rnd = seeded(17), arms: Puff[] = [], rest: Puff[] = [];
+    const cell = () => Math.floor(rnd() * 16);
+    // 沿臂按距离的固定比例取点，近密远疏；云垛面片约 32～490 m，近小远大，近处太高会挡住后面的沟谷
+    for (let arm = 0; arm < ARMS; arm++) {
+      for (let d = 105; d < 2600; d *= 1.0138) {
+        const a = (arm * 2 * Math.PI) / ARMS + TWIST * Math.log(d / 100) + (rnd() - 0.5) * 0.12, out = d * (1 + (rnd() - 0.5) * 0.13);
+        const size = (34.0 + out * 0.12) * (0.7 + rnd() * 0.65);
+        arms.push({ x: Math.cos(a) * out, y: -size * 0.16, z: Math.sin(a) * out, size, cell: cell(), alpha: 1, high: 0, kind: 2 });
+      }
+    }
+    for (let i = 0; i < 70; i++) {
+      const a = i * 2.39996 + rnd() * 0.9;
+      const [d, size, y, alpha] = i % 3 ? [1900 + rnd() * 2200, 260 + rnd() * 380, SEA_BASE + 84, 1] : [84 + rnd() * 60, 40 + rnd() * 34, 508 + rnd() * 30, 0.85];
+      rest.push({ x: Math.cos(a) * d, y, z: Math.sin(a) * d, size, cell: cell(), alpha, high: 0 });
+    }
+    // 打乱后按比例交错，截取任意前段时各臂都均匀变疏
+    for (let i = arms.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [arms[i], arms[j]] = [arms[j], arms[i]];
+    }
+    const total = arms.length + rest.length;
+    return Array.from({ length: total }, (_, i) => (Math.floor(((i + 1) * rest.length) / total) > Math.floor((i * rest.length) / total) ? rest.shift()! : arms.shift()!));
   }
 
   /** 云下：天际积云、绕塔云朵，以及只在塔顶高度出现的脚下云层。 */
