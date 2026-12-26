@@ -93,7 +93,17 @@ kbd {
   gap: 6px 18px; width: max-content; max-width: calc(100vw - 30px); padding: 9px 16px; font-size: 0.88rem;
   background: var(--shade); border-radius: 8px;
 }
-.resume { left: 50%; top: 45%; transform: translate(-50%, -50%); padding: 12px 22px; background: var(--shade); border-radius: 8px; }
+.pause { inset: 0; display: grid; place-items: center; background: rgba(12, 24, 50, 0.45); pointer-events: auto; cursor: pointer; }
+.pause .card { width: min(380px, calc(100vw - 36px)); padding: 22px 26px; color: var(--ink); background: var(--paper); border-radius: 12px; cursor: default; }
+.pause h2 { margin: 0 0 14px; font-size: 1.3rem; }
+.pause p { margin: 12px 0 0; font-size: 0.92rem; line-height: 1.6; }
+.pause .tier { margin: 0; font-size: 1rem; color: inherit; }
+.pause .tier select { background: #fff; border: 1px solid #b9a88f; }
+.pause .note { color: #9a3f06; }
+.pause .row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.pause button { padding: 0.6em 1.3em; font-weight: 700; color: var(--ink); background: #eadcc0; border-radius: 999px; }
+.pause .apply { color: #fff; background: #c9540a; }
+.pause button:focus-visible, .pause select:focus-visible { outline: 3px solid #1c4fa3; outline-offset: 2px; }
 .stats { right: 24px; top: 100px; margin: 0; font-size: 12px; padding: 8px 12px; line-height: 1.6; background: var(--shade); border-radius: 6px; }
 
 

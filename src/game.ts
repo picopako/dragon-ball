@@ -37,7 +37,6 @@ export class Game {
   private summonFrom = new Vector3();
   private summonT = 0;
   private insideSeconds = 0;
-  private lockedOnce = false;
   private statsAt = 0;
   /** 头显会话；未进入全空间时 active 为 false。 */
   xr: Immersive | null = null;
@@ -73,8 +72,20 @@ export class Game {
     this.engine.setNear(0.2);
   }
 
+  /** 打开或关闭暂停面板。标题页与头显内没有这个面板。 */
+  menu(on: boolean) {
+    if (on && (this.mode === 'title' || this.immersive)) return;
+    const { quality, level } = this.engine;
+    const status = level ? `当前实际：${quality.describe()}，已自动降 ${level} 级；阴影与材质仍为 ${quality.now.label}` : `当前实际：${quality.describe()}，未降档`;
+    this.input.reset();
+    this.hud.pause(on, status);
+    if (on) document.exitPointerLock?.(); // 菜单里要用鼠标
+    else this.input.lock();
+  }
+
   /** 进入全空间：还在标题页就直接起飞，否则从当前位置继续。 */
   enterXR() {
+    this.hud.pause(false);
     this.firstPersonRide = true;
     this.rig.cut();
     if (this.mode === 'title') this.start();
@@ -123,8 +134,13 @@ export class Game {
   }
 
   update(dt: number, now: number) {
-    this.time += dt;
     const { input } = this;
+    if (input.take('menu')) this.menu(true);
+    if (this.hud.paused) { // 暂停时画面照常绘制，世界停住
+      input.endFrame();
+      return;
+    }
+    this.time += dt;
     if (input.take('help')) this.hud.toggleGoals();
     if (input.take('stats')) {
       this.hud.toggleStats();
@@ -458,14 +474,12 @@ export class Game {
 
   private updateHud(now: number) {
     if (this.mode === 'title') return;
-    const { hud, input } = this;
+    const { hud } = this;
     const y = this.player.y;
     const place = this.inVoid ? '精神与时间的房子' : y > LOOKOUT_Y - 60 ? '天神殿' : y > CLOUD_Y - 30 ? '云海'
       : y > 200 ? '卡林塔' : '圣地卡林';
     hud.altitude(this.inVoid ? null : y, place);
     hud.reticle(this.mode === 'walk');
-    if (input.locked) this.lockedOnce = true;
-    hud.resume(this.lockedOnce && !input.locked && !TOUCH);
     if (this.mode === 'ascent') {
       hud.hints([['A D', '左右'], ['W S', '快慢'], ['Space C', '升降'], ['Shift', '加速'], ['鼠标', '环视'], ['Enter', '跳到神殿']]);
     } else if (this.mode === 'ride') {
@@ -478,7 +492,7 @@ export class Game {
     if (hud.showStats && now - this.statsAt > 500) {
       this.statsAt = now;
       const { quality, level } = this.engine;
-      hud.stats(this.engine.perf.text(`画质 ${quality.now.label}  降档 ${this.immersive ? `${this.xr!.level}\n${this.xr!.layerText()}` : level}`));
+      hud.stats(this.engine.perf.text(`画质 ${quality.describe(this.immersive)}  降档 ${this.immersive ? `${this.xr!.level}\n${this.xr!.layerText()}` : level}`));
     }
   }
 }

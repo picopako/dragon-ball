@@ -74,6 +74,26 @@ try {
   await run(() => window.__t.step(3));
   await shot('02-takeoff');
   check('起飞为第三人称且小悟空可见', await run(() => window.__game.game.mode === 'ascent' && window.__game.game.nimbus.rider.root.visible));
+  // 暂停面板：Esc 打开后世界停住，换画质只提示刷新；再按 Esc 继续
+  await page.keyboard.press('Escape');
+  const halt = await run(() => {
+    const { game, hud } = window.__game, from = game.ascent.distance;
+    window.__t.step(1);
+    const select = document.querySelector('[data-el=pauseTier]'), before = document.querySelector('[data-el=apply]').hidden;
+    const was = select.value;
+    select.value = 'medium';
+    select.dispatchEvent(new Event('change'));
+    const after = document.querySelector('[data-el=apply]').hidden;
+    select.value = was;
+    select.dispatchEvent(new Event('change'));
+    return { paused: hud.paused, moved: game.ascent.distance - from, before, after, text: document.querySelector('[data-el=pauseNow]').textContent };
+  });
+  await page.screenshot({ path: `${shots}02b-pause.png` });
+  check('Esc 打开暂停面板且世界停住', halt.paused && halt.moved === 0, halt.text);
+  check('换画质后才出现「刷新以应用」', halt.before && !halt.after);
+  await page.waitForTimeout(350);
+  await page.keyboard.press('Escape');
+  check('再按 Esc 继续', await run(() => { const d = window.__game.game.ascent.distance; window.__t.step(0.5); return !window.__game.hud.paused && window.__game.game.ascent.distance > d; }));
   const clip = await run(() => {
     const { game, world } = window.__game;
     const c = game.ascent.curve;
@@ -287,6 +307,30 @@ try {
   check('降落后可用键盘走上台阶', (await altitude()) === 601, `${await altitude()} 米`);
   check('实时运行无异常', errors.length === 0, errors.join(' | ').slice(0, 400));
   await user.close();
+
+  // 自动降档：直接喂迟到的帧，看提示与面板说的是否与实际参数一致
+  const slow = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  await slow.goto(`${url}?debug&quality=high`);
+  await slow.waitForFunction(() => window.__game, null, { timeout: 30000 });
+  await slow.click('.start');
+  const fall = await slow.evaluate(() => {
+    const { engine, game, hud } = window.__game, { governor, quality } = engine, seen = [];
+    engine.renderer.setAnimationLoop(null);
+    for (let i = 0; i < 90; i++) game.update(1 / 60, i / 60); // 离开标题页
+    governor.start(90);
+    for (let i = 0, last = 0; i < 6000; i++) {
+      governor.sample(30);
+      if (governor.level === last) continue;
+      last = governor.level;
+      seen.push(document.querySelector('[data-el=toast]').textContent);
+    }
+    game.menu(true);
+    return { seen, now: document.querySelector('[data-el=pauseNow]').textContent, puffs: quality.now.puffs, reach: quality.now.reach };
+  });
+  await slow.screenshot({ path: `${shots}22-downgrade.png` });
+  check('降档时提示 High → Medium，再到 Low', fall.seen.includes('已降档 High → Medium') && fall.seen.includes('已降档 Medium → Low'), fall.seen.join(' / '));
+  check('暂停面板显示当前实际档位', fall.now.includes('High → Low'), fall.now);
+  await slow.close();
 
   // 触屏降级
   const phone = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });

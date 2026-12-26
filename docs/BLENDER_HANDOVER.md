@@ -44,7 +44,7 @@ node tests/zoom.mjs deck tower 9,303,22 0,300,0 50      # 近景截图 tests/sho
 | `characters.py` | `korin` `goku` `upa` `kami` `.glb` | 四个角色，每个一份 |
 | `figure.py` | — | 角色造型工具：放样、五官贴片、发束、手、部件层级 |
 | `wares.py` | — | 室内近景陈设：旋制器皿、倒角木板、经卷架与架上器物、石块墙面 |
-| `nimbus.py` | `nimbus.glb` | 筋斗云（体素融合 → 平滑 → 减面） |
+| `nimbus.py` | `nimbus.glb` | 筋斗云（环绕碗体的云带不在这里，走向改 `clouds.ts` 的 `RIBBON`；体素融合 → 平滑 → 减面） |
 | `verify.py` | — | 翻面自检 |
 
 ## 3. 坐标与尺度

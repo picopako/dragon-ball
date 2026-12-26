@@ -87,7 +87,7 @@ export class Immersive {
         () => { quality.thin(); apply.foveation(Math.max(0.8, quality.now.foveation)); },
         () => { quality.thin(); apply.foveation(1); },
         () => apply.frameRate(72),
-      ]),
+      ], engine.downgraded(true)),
       dismiss: () => true,
       enter: () => {
         scene.add(this.overlay);

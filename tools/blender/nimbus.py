@@ -10,14 +10,14 @@ from common import TAU, export, material, reset, srgb
 
 def puff(name, balls, voxel, tris, low, high, smooth=6):
     """balls: [(x, y, z, r, 垂直压缩)]。low/high 为底部与顶部颜色。"""
+    # 球很多时逐个往 bmesh 里加会越来越慢，这里复用一个模板球一次建成
     bm = bmesh.new()
-    for x, y, z, r, k in balls:
-        g = bmesh.ops.create_icosphere(bm, subdivisions=3, radius=r)
-        bmesh.ops.scale(bm, vec=(1, 1, k), verts=g['verts'])
-        bmesh.ops.translate(bm, vec=(x, y, z), verts=g['verts'])
-    me = bpy.data.meshes.new(name)
-    bm.to_mesh(me)
+    bmesh.ops.create_icosphere(bm, subdivisions=3, radius=1)
+    unit, tris3 = [tuple(v.co) for v in bm.verts], [[v.index for v in f.verts] for f in bm.faces]
     bm.free()
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([(x + r * a, y + r * b, z + r * k * c) for x, y, z, r, k in balls for a, b, c in unit], [],
+                   [[i * len(unit) + j for j in f] for i in range(len(balls)) for f in tris3])
     o = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(o)
     r = o.modifiers.new('remesh', 'REMESH')
@@ -74,7 +74,6 @@ def build():
         lump(.3 * math.sin(k * .8), 1.6 + 2.3 * t, -.2 + .55 * t * t, .42 * (1 - t) ** .85 + .06, 4 if k < 8 else 1)
     puff('nimbus', balls, .045, 11000, '#e8a030', '#ffeb94', 2)
     export('nimbus.glb')
-
 
 
 if __name__ == '__main__':

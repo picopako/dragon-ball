@@ -2,7 +2,7 @@ import { PCFShadowMap, PerspectiveCamera, Scene, WebGLRenderer, type Camera } fr
 import './shadows';
 import { Perf } from './perf';
 import { EXPOSURE, Post, TONE_MAPPING } from './post';
-import { BUDGET, Governor, type Quality } from './quality';
+import { BUDGET, Governor, type Quality, type TierName } from './quality';
 
 /** 渲染器与主循环。High 档多一个全屏 pass；其余档位与头显内在材质着色器里完成色调映射。 */
 export class Engine {
@@ -17,6 +17,9 @@ export class Engine {
   /** 头显内的帧间隔交给 XR 自己的降档器。 */
   onXRFrame: (ms: number, busy: boolean) => void = () => undefined;
 
+  /** 自动降档之后调用，before 为降档前相当于哪一档。 */
+  onDowngrade: (before: TierName, after: TierName) => void = () => undefined;
+
   constructor(canvas: HTMLCanvasElement, readonly quality: Quality) {
     this.renderer = new WebGLRenderer({ canvas, antialias: quality.now.msaa && !(quality.now.post), powerPreference: 'high-performance', alpha: false });
     this.renderer.toneMapping = TONE_MAPPING;
@@ -27,9 +30,19 @@ export class Engine {
     this.perf = new Perf(this.renderer);
     this.post = quality.now.post ? new Post(this.renderer, quality.now) : null;
     const shrink = (k: number) => () => { quality.now.dpr = Math.max(0.6, Math.min(devicePixelRatio, quality.now.dpr) * k); this.resize(); };
-    this.governor = new Governor([shrink(0.85), () => quality.thin(), shrink(0.85), () => quality.thin(), shrink(0.8)]);
+    this.governor = new Governor([shrink(0.85), () => quality.thin(), shrink(0.85), () => quality.thin(), shrink(0.8)], this.downgraded(false));
     this.resize();
     addEventListener('resize', () => this.resize());
+  }
+
+  /** 生成降档回调：记住上一次相当于哪一档，用来说明「从哪档到哪档」。 */
+  downgraded(immersive: boolean) {
+    let before = this.quality.actual(immersive);
+    return () => {
+      const after = this.quality.actual(immersive);
+      this.onDowngrade(before, after);
+      before = after;
+    };
   }
 
   resize() {
