@@ -53,20 +53,27 @@ def sea():
         idx = np.ix_((jj[:, 0] + cj) % n, (ii[0] + ci) % n)
         h[idx] = np.maximum(h[idx], top)
 
-    # 三级球团：大云垛 → 隆起 → 花椰菜状小团
+    # 三级球团：大云垛 → 隆起 → 花椰菜状小团。大云垛沿双臂螺线排成 4 个涡旋（向心抬高，臂间留出宽谷），再用散团填涡旋以外
     big = []
+    for cx, cy, size, turn, spin in ((.25, .27, 1.0, .4, 1), (.76, .22, .80, 2.1, -1), (.68, .72, 1.06, 1.2, 1), (.20, .77, .84, 3.0, -1)):
+        big.append((cx * SPAN, cy * SPAN, 34, 50 * size))
+        for arm in range(2):
+            for k in range(15):
+                t = k / 14
+                a, d = turn + PI * arm + spin * t * 5.6, (56 + 158 * t) * size
+                big.append(((cx * SPAN + d * math.cos(a)) % SPAN, (cy * SPAN + d * math.sin(a)) % SPAN, 24 - 34 * t, (43 - 13 * t) * size))
     for _ in range(4000):
-        if len(big) == 46:
+        if len(big) == 175:
             break
-        p, r = rng.random(2) * SPAN, rng.uniform(52, 112)
-        d = np.array([np.hypot(*((p - q[:2] + SPAN / 2) % SPAN - SPAN / 2)) - .62 * (r + q[3]) for q in big] or [1])
+        p, r = rng.random(2) * SPAN, rng.uniform(30, 62)
+        d = np.array([np.hypot(*((p - q[:2] + SPAN / 2) % SPAN - SPAN / 2)) - .86 * (r + q[3]) for q in big])
         if d.min() > 0:
-            big.append((*p, rng.uniform(-18, 26) + (r - 80) * .35, r))
+            big.append((*p, rng.uniform(-26, 2), r))
     for x, y, z, r in big:
         ball(x, y, z - r * .3, r, .82)
-        for _ in range(34):
+        for _ in range(22):
             a, t = rng.uniform(0, TAU), rng.uniform(.12, 1.25)
-            s = r * rng.uniform(.2, .42)
+            s = r * rng.uniform(.28, .5)
             X, Y, Z = x + r * .88 * math.sin(t) * math.cos(a), y + r * .88 * math.sin(t) * math.sin(a), z - r * .3 + .82 * r * .88 * math.cos(t)
             ball(X, Y, Z, s)
             for _ in range(9):
@@ -74,12 +81,12 @@ def sea():
                 q = s * rng.uniform(.22, .45)
                 ball(X + s * .9 * math.sin(u) * math.cos(b), Y + s * .9 * math.sin(u) * math.sin(b), Z + s * .9 * math.cos(u), q)
     base = fbm(n, 5, 6, rng, .55)
-    h = np.maximum(h, -34 + 46 * base)
+    h = np.maximum(h, -46 + 44 * blur(base, 6))
     # 域扭曲：把正圆的团块揉成自然的轮廓
-    k = 26 * px
+    k = 12 * px
     h = warp(h, (fbm(n, 7, 4, rng) - .5) * 2 * k, (fbm(n, 7, 4, rng) - .5) * 2 * k)
     h = warp(h, (fbm(n, 36, 4, rng) - .5) * 9 * px, (fbm(n, 36, 4, rng) - .5) * 9 * px)
-    h = blur(h, 1) + (fbm(n, 60, 3, rng) - .5) * 5
+    h = blur(h, 2) + (fbm(n, 60, 3, rng) - .5) * 5
     # 直射光：法线 + 沿太阳方向步进的软阴影
     s = SUN / np.hypot(*SUN)
     dx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * .5 * px

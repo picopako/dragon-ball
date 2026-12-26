@@ -133,7 +133,7 @@ export class Clouds {
           float dist = length(position.xz);
           float lod = clamp(log2(max(dist, 1.0) * 0.034) + 1.6, 1.6, 5.5);
           vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
-          float near = textureLod(uSea, (w.xz + drift) / 560.0, lod).r;
+          float near = textureLod(uSea, (w.xz + drift) / 900.0, lod).r;
           float wide = textureLod(uSea, (w.xz + drift) / 3100.0 + 0.37, 5.0).r;
           w.y += (near * mix(64.0, 40.0, uWarm) * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0) * mix(0.3, 1.0, uWarm); // 塔下那层压平，否则俯看像雪山
           // 镜头附近压低云面，贴着云飞时不会钻进网格里
@@ -150,7 +150,7 @@ export class Clouds {
         void main() {
           vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
           vec2 p = vPos.xz + drift;
-          vec4 near = texture2D(uSea, p / 560.0, 2.3); // 往模糊的一级偏，云面才不会像岩石
+          vec4 near = texture2D(uSea, p / 900.0, 1.8);
           vec4 wide = textureLod(uSea, p / 3100.0 + 0.37, 5.0);
           vec3 view = vPos - uHead;
           float dist = length(view);
@@ -161,13 +161,17 @@ export class Clouds {
           vec4 fine = texture2D(uSea, p / 171.0 + 0.21, 1.6);
           float curl = uWarm * (1.0 - smoothstep(500.0, 1500.0, dist));
           light = light * 0.72 + open * 0.36 - 0.02; // 受光与背光拉开，云海才有团块感
-          light += curl * ((fine.g - 0.42) * 0.34 + (fine.b - 0.5) * 0.30);
-          light = mix(light, smoothstep(0.10, 0.98, light), 0.7 * uWarm);
+          light += curl * ((fine.g - 0.42) * 0.32 + (fine.b - 0.5) * 0.30);
+          light = mix(light, smoothstep(0.16, 0.92, light), 0.9 * uWarm);
+          // 团块之间的沟压暗、偏冷，亮面才有前后层次（概念图 03）
+          float soft = textureLod(uSea, p / 900.0, 4.2).r;
+          float gap = uWarm * (1.0 - smoothstep(0.16, 0.50, soft * 0.65 + near.r * 0.35));
           // 神殿投在云上的影子
           vec2 fall = (vPos.xz + uSun.xz / uSun.y * (${LOOKOUT_Y.toFixed(1)} - vPos.y)) / 66.0;
           light *= mix(1.0, mix(0.42, 1.0, smoothstep(0.72, 1.25, length(fall))), uWarm);
           vec3 col = cloudColor(light, 0.25 + 0.5 * wide.r) * mix(0.84, 1.0, smoothstep(0.1, 0.6, open));
           col *= mix(vec3(0.97, 0.98, 1.0), vec3(1.04, 0.94, 0.74), uWarm); // 云上午后暖光（概念图 03 的奶油金），塔顶偏白
+          col *= mix(vec3(1.0), vec3(0.80, 0.77, 0.86), gap * (1.0 - 0.6 * smoothstep(700.0, 2600.0, dist)));
           // 逆光看去，薄的云顶透出金边
           float back = pow(max(dot(view, normalize(uSun * vec3(1.0, 0.35, 1.0))), 0.0), 3.0);
           col += vec3(0.95, 0.66, 0.34) * back * smoothstep(0.45, 0.85, near.r) * (1.0 - near.g) * 0.5;
@@ -243,6 +247,8 @@ export class Clouds {
           vec3 col = mix(uWarm > 0.5 ? vec3(0.47, 0.355, 0.27) : vec3(0.44, 0.50, 0.68), mix(vec3(1.0, 0.80, 0.56), vec3(0.98, 0.72, 0.42), uWarm), smoothstep(0.0, 0.5, light));
           col = mix(col, LIGHT, smoothstep(0.3, 0.95, light));
           if (uWarm > 0.5) col *= vec3(1.04, 0.95, 0.76);
+          // 云底落在云海的影子里，积云才立得起来
+          col *= mix(mix(vec3(1.0), vec3(0.62, 0.55, 0.56), uWarm), vec3(1.0), smoothstep(0.12, 0.62, vUv.y));
           // 光穿过薄处：逆光时整圈透亮，侧光时朝阳一侧的边缘也泛出暖色
           float back = pow(max(-vSun.z, 0.0), 1.5) + 0.35 * side * k.x;
           col += vec3(1.25, 0.98, 0.66) * back * (1.0 - smoothstep(0.25, 0.95, a.a)) * 0.75;
@@ -258,8 +264,9 @@ export class Clouds {
   private scatterAbove(count: number) {
     const rnd = seeded(17);
     return Array.from({ length: count }, (_, i): Puff => {
-      const kind = i % 6, a = i * 2.39996 + rnd() * 0.9;
-      const u = i / count, out = 100 + 1700 * u ** 1.35 + rnd() * 60;
+      const kind = i % 6, u = i / count, out = 100 + 1700 * u ** 1.35 + rnd() * 60;
+      // 中景云垛排成绕神殿的三条螺旋臂，臂间露出云海的暗谷；天际云墙与碗底薄云仍均匀分布
+      const a = kind > 1 ? (i % 3) * 2.0944 + 2.3 * Math.log(out / 100) + (rnd() - 0.5) * 0.75 : i * 2.39996 + rnd() * 0.9;
       const [d, size, y, alpha] = kind === 0 ? [2000 + rnd() * 2100, 200 + rnd() * 330, SEA_BASE + 84, 1]
         : kind === 1 && u < 0.5 ? [84 + rnd() * 60, 40 + rnd() * 34, 508 + rnd() * 30, 0.85]
           : [out, 92 + out * 0.15 + rnd() * 70, SEA_BASE + 30 + rnd() * 36, 1];
