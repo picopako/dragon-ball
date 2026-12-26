@@ -220,7 +220,7 @@ def band(b, tree, path, width, color, th=.008):
 def finish(name, parts, ao=.16, far=.2, scale=1.0):
     """parts: {部件: (Builder, 枢轴[, 父部件])}。枢轴为角色坐标；子部件跟随父部件一起动。
 
-    far: 每个部件另存一份按此比例减面的 `<网格名>_far`，挂在同一枢轴上，16 m 外由 actor.ts 换用；0 为不要。
+    far: 每个部件另存一份按此比例减面的 `<网格名>_far`，挂在同一枢轴上，由 actor.ts 按镜头距离换用；0 为不要。
     """
     empties, meshes = {}, []
     parts = {q: (b, Vector(pivot) * scale, *rest) for q, (b, pivot, *rest) in parts.items()}      # 几何已由 Builder.at(scale=) 缩放

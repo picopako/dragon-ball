@@ -166,7 +166,7 @@ def goku():
     # 尾巴：毛茸茸，尾尖圆钝
     loft(t, [(0, .10, .48, .030), (.03, .22, .435, .034), (.10, .34, .46, .038), (.17, .40, .57, .040), (.18, .42, .70, .040), (.12, .44, .80, .036), (.05, .45, .82, .024)],
          '#7d4a28', 12, 6, fold=lambda q, x: 1 + .07 * math.sin(q * 60) * math.sin(3 * x + q * 9))
-    figure.finish('goku', far=0, parts={'body': (b, (0, 0, 0)), 'head': (h, (0, 0, .85), 'body'), 'eyes': (e, (0, -.15, z - r * .06), 'head'), 'mouth': (mo, (0, -.15, z - r * .50), 'head'),
+    figure.finish('goku', far=float(os.environ.get('FAR', .3)), parts={'body': (b, (0, 0, 0)), 'head': (h, (0, 0, .85), 'body'), 'eyes': (e, (0, -.15, z - r * .06), 'head'), 'mouth': (mo, (0, -.15, z - r * .50), 'head'),
                            'arm': (a, (-.135, .004, .738), 'body'), 'armb': (l, (.135, .004, .738), 'body'),
                            'tail': (t, (0, .10, .48), 'body'), 'sash': (k, (-.062, -.14, .505), 'body')})
 

@@ -1,13 +1,18 @@
 import { BackSide, Group, Mesh, Object3D, ShaderMaterial, Vector3 } from 'three';
-import { damp, wrapAngle } from '../core/math';
+import { damp, smoothstep, wrapAngle } from '../core/math';
 
-/** 描边：沿法线外扩的背面。线宽随距离增长，远近看都是一条细线。 */
-const OUTLINE = new ShaderMaterial({
+/** 描边在这段距离内按宽度收到零（米），不硬切，所以看不到描边突然消失。 */
+const EDGE_FADE = [14, 22] as const;
+
+/** 描边：沿法线外扩的背面。线宽随距离增长，远近看都是一条细线；uEdge 是渐隐用的宽度倍率。 */
+const outline = () => new ShaderMaterial({
   side: BackSide,
+  uniforms: { uEdge: { value: 1 } },
   vertexShader: /* glsl */ `
+    uniform float uEdge;
     void main() {
       vec4 p = modelViewMatrix * vec4(position, 1.0);
-      p.xyz += normalize(normalMatrix * normal) * clamp(-p.z * 0.0011, 0.0016, 0.016);
+      p.xyz += normalize(normalMatrix * normal) * clamp(-p.z * 0.0011, 0.0016, 0.016) * uEdge;
       gl_Position = projectionMatrix * p;
     }`,
   fragmentShader: 'void main() { gl_FragColor = vec4(0.035, 0.022, 0.018, 1.0); }',
@@ -28,8 +33,12 @@ export class Actor {
   private wave = 0;
   private readonly detailed: Mesh[] = [];
   private readonly distant: Mesh[] = [];
+  private readonly lines: Mesh[] = [];
+  private readonly edge = outline();
+  private far = false;
 
-  constructor(model: Group, readonly height: number, private readonly phase = 0, outline = true) {
+  /** @param range 换成减面网格的距离（米，按镜头算） */
+  constructor(model: Group, readonly height: number, private readonly phase = 0, private readonly range = 16) {
     this.root.add(model);
     const meshes: Mesh[] = [];
     model.traverse((o) => {
@@ -40,16 +49,13 @@ export class Actor {
       }
     });
     for (const mesh of meshes) {
-      if (mesh.name.endsWith('_far')) {
-        mesh.visible = false;
-        mesh.castShadow = mesh.receiveShadow = true;
-        this.distant.push(mesh);
-        continue;
-      }
-      this.detailed.push(mesh);
+      const low = mesh.name.endsWith('_far');
+      mesh.visible = !low;
       mesh.castShadow = mesh.receiveShadow = true;
-      if (!outline || [this.parts.eyes, this.parts.mouth, this.parts.lips, this.parts.fine].includes(mesh.parent!)) continue;
-      const line = new Mesh(mesh.geometry, OUTLINE);
+      (low ? this.distant : this.detailed).push(mesh);
+      if ([this.parts.eyes, this.parts.mouth, this.parts.lips, this.parts.fine].includes(mesh.parent!)) continue;
+      const line = new Mesh(mesh.geometry, this.edge);
+      this.lines.push(line);
       mesh.add(line);
     }
   }
@@ -68,11 +74,13 @@ export class Actor {
     return out.copy(this.root.position).setY(this.root.position.y + this.height * this.root.scale.y);
   }
 
-  /** 远处换成两成面数的网格，也不画描边（描边是近景网格的子节点）。没有远景版的角色保持原样。 */
-  set near(near: boolean) {
-    if (!this.distant.length) return;
-    for (const o of this.detailed) o.visible = near;
-    for (const o of this.distant) o.visible = !near;
+  /** 按镜头距离选网格（留 6% 回差）并渐隐描边。减面网格也带描边，切换的一刻轮廓线不变。 */
+  detail(distance: number) {
+    this.far = this.distant.length > 0 && distance > this.range * (this.far ? 0.94 : 1.06);
+    for (const o of this.detailed) o.visible = !this.far;
+    for (const o of this.distant) o.visible = this.far;
+    const edge = this.edge.uniforms.uEdge.value = 1 - smoothstep(EDGE_FADE[0], EDGE_FADE[1], distance);
+    for (const o of this.lines) o.visible = edge > 0.02;
   }
 
   /** 身体转向目标，头再抬起或低下看它的脸（俯仰夹在 -0.2～0.5 弧度，约 -11°～29°）。target 为脚底位置。 */

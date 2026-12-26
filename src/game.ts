@@ -148,6 +148,7 @@ export class Game {
     if (this.rig.progress >= 0.45) this.hideRiderLater = false;
     this.nimbus.pose(dt, this.time);
     this.rig.update(dt);
+    this.nimbus.rider.detail(this.nimbus.position.distanceTo(this.engine.camera.position));
 
     const cloud = this.world.update(dt, this.time, this.view(), this.player);
     this.updateFlash(dt, this.mode === 'title' ? 0 : cloud);
