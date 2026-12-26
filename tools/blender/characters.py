@@ -578,18 +578,20 @@ def kami():
         loft(b, [(*ring[k], .015, .010) for ring in grid], D, 8, 2)
     loft(b, [(*p, .013, .010) for p in grid[0]], D, 6, 1, (0, 0, 1))
 
-    # ---- 标志性那美克星白色宽大垂坠斗篷（披风）：从双肩披挂至脚踝，带明暗垂褶 ----
-    cape_rows = spline([(.095, .14, .465, .365), (.088, .48, .405, .320), (.072, .85, .350, .275),
-                        (.055, 1.16, .315, .235), (.035, 1.34, .290, .185), (.020, 1.40, .210, .135)], 2)
+    # ---- 标志性那美克星白色宽大垂坠斗篷（披风）：从双肩向前包覆肩缘并垂挂至脚踝 ----
+    cape_rows = spline([(.095, .14, .475, .365), (.088, .48, .415, .322), (.072, .85, .360, .278),
+                        (.054, 1.16, .326, .240), (.032, 1.34, .308, .198), (.014, 1.425, .235, .152)], 2)
     cn, cgrid, cfold = 44, [], {}
     for y, q, rx, ry in cape_rows:
-        t_down = max(0, (1.40 - q) / 1.26)
+        t_down = min(1.0, max(0.0, (1.425 - q) / 1.285))
+        # 肩部向上逐渐向前包到约 94°~266°，下摆保持 106°~254° 潇洒展开，正面两侧可见外缘与暗色内衬
+        half_span = 74.0 + 12.0 * (1.0 - t_down) ** 1.4
+        a0 = 180.0 - half_span
         ring = []
         for k in range(cn + 1):
-            # 覆盖背部 118° ~ 242°（两侧微微绕到肩后，正面可看到潇洒的斗篷下摆轮廓）
-            ang = math.radians(114 + 132 * k / cn)
+            ang = math.radians(a0 + 2.0 * half_span * k / cn)
             pleat = math.sin(6 * ang + .4) * .5 + .5
-            rad = 1 + (.085 * t_down + .012) * (pleat - .45)
+            rad = 1 + (.085 * t_down + .014) * (pleat - .45)
             v = Vector((rx * rad * math.sin(ang), y - ry * rad * math.cos(ang), q))
             cfold[tuple(round(x, 5) for x in v)] = (1 - pleat) * (.35 + .55 * t_down)
             ring.append(v)
@@ -602,13 +604,68 @@ def kami():
         k = cfold[tuple(round(x, 5) for x in v)]
         return tuple(p + (d - p) * k for p, d in zip(clit, csh))
     b.add('paint', cflat, cfaces, cape_paint)
-    b.add('paint', [p + Vector((0, -.014, 0)) for p in cflat], [q[::-1] for q in cfaces], '#ded6c4')
+    # 斗篷暗部内衬（向内前偏 1.5 cm，正面/3/4 视角能看到明显的内衬暗面层次）
+    b.add('paint', [p + Vector((-0.008 if p.x > 0 else 0.008, -.016, 0)) for p in cflat], [q[::-1] for q in cfaces], '#b5ab96')
 
-    # 立肩与宽大披肩领（衔接斗篷与高领，改善旧版单薄肩颈观感）
+    # 立肩与蓝袍肩部底衬（保持蓝袍完整，不被白斗篷吞没）
     for s in (-1, 1):
         loft(b, [(s * .085, .012, 1.405, .048, .100), (s * .175, .012, 1.385, .054, .122),
                  (s * .265, .012, 1.348, .038, .106), (s * .302, .012, 1.352, .016, .062)], C, 18, 3, (0, -1, 0))
         loft(b, [(s * .262, .012 - .102 * math.cos(q), 1.350 + .040 * math.sin(q), .011) for q in (PI * k / 8 for k in range(9))], D, 8, 2)
+
+    # ---- 斗篷双肩前包披肩缘（披风搭肩：白外缘 + 清晰暗衬折边，胸前蓝袍与「神」章完全露出） ----
+    for s in (-1, 1):
+        # 沿肩部从颈侧 (u=0) 到肩外缘 (u=1)，从后背 (v=0) 翻过肩顶 (v=0.45) 向前包出肩前缘 (v=1)
+        nu, nv = 12, 10
+        mgrid, mback = [], []
+        for iu in range(nu + 1):
+            u = iu / nu
+            x_base = s * (.112 + .216 * u)
+            # 肩顶弧度：柔顺贴合蓝肩垫上方 ~1.6 cm，外缘自然垂落出柔和披肩感
+            z_top = 1.446 - .058 * (u ** 1.25) + .014 * math.sin(u * PI)
+            # 向前垂落深度：柔和包住肩前上沿，靠近领口自然收短，胸前蓝袍与「神」章完全露出
+            front_drop = .044 + .058 * (u ** 0.9)
+            front_y = -.112 - .038 * math.sin(u * PI * .88)
+            back_y = .122 + .032 * u
+            row, brow = [], []
+            for iv in range(nv + 1):
+                v = iv / nv
+                # 从后肩 -> 肩顶 -> 肩前垂边
+                if v < .45:
+                    t_ = v / .45
+                    y = back_y * (1 - t_) + .008 * t_
+                    z = z_top - .045 * ((1 - t_) ** 1.6)
+                else:
+                    t_ = (v - .45) / .55
+                    y = .008 * (1 - t_) + front_y * (t_ ** 0.88)
+                    z = z_top - front_drop * (t_ ** 1.45)
+                x = x_base + s * (.014 * math.sin(v * PI) + .008 * (u * (v ** 1.1)))
+                row.append(Vector((x, y, z)))
+                # 内衬略向下/向内收 1.2 cm，在肩前下缘露出柔和暗部层次
+                brow.append(Vector((x - s * .005, y + .011, z - .012)))
+            mgrid.append(row)
+            mback.append(brow)
+        mflat = [p for r in mgrid for p in r]
+        bflat = [p for r in mback for p in r]
+        # 法线方向校验：+dv ≈ (0,-1,0)，+du ≈ (s,0,0)；dv×du = (0,0,+s)，故 s<0 需反转使外表面朝上/朝外
+        mfaces = [(i * (nv + 1) + j, i * (nv + 1) + j + 1, (i + 1) * (nv + 1) + j + 1, (i + 1) * (nv + 1) + j)
+                  for i in range(nu) for j in range(nv)]
+        if s < 0:
+            mfaces = [f[::-1] for f in mfaces]
+        # 外表面白斗篷布（与后背主斗篷同色系 #faf7ee → #dfd7c4），内衬为暗部阴影 #b0a690
+        b.add('paint', mflat, mfaces, shade('#faf7ee', '#dfd7c4', 1.33, 1.45))
+        b.add('paint', bflat, [f[::-1] for f in mfaces], '#b0a690')
+        # 封合肩前下缘与肩外缘厚度，法线朝前/朝外
+        front_edge = [(mgrid[i][nv], mgrid[i + 1][nv], mback[i + 1][nv], mback[i][nv]) for i in range(nu)]
+        outer_edge = [(mgrid[nu][j], mgrid[nu][j + 1], mback[nu][j + 1], mback[nu][j]) for j in range(nv)]
+        for idx_s, strip in enumerate((front_edge, outer_edge)):
+            sv, sf = [], []
+            for quad in strip:
+                base_i = len(sv)
+                sv.extend(quad)
+                flip = (s > 0) if idx_s == 0 else (s < 0)
+                sf.append((base_i + 3, base_i + 2, base_i + 1, base_i) if flip else (base_i, base_i + 1, base_i + 2, base_i + 3))
+            b.add('paint', sv, sf, '#dad1be')
     # 稳重高立领（护住下颈，消除“绿豆芽细长脖”违和感）
     loft(b, [(0, .014, 1.39, .108, .096), (0, .014, 1.465, .092, .084)], C, 28, 3, caps=(.1, .08))
     loft(b, [(0, .014, 1.456, .096, .088), (0, .014, 1.474, .096, .088)], D, 28, 2, caps=(.1, .1))
