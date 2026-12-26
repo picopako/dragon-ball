@@ -15,11 +15,12 @@ def _basis(d, roll):
     return x * math.cos(roll) + y * math.sin(roll), y * math.cos(roll) - x * math.sin(roll)
 
 
-def crown(b, c, r, cards, size, seed, tint=(1, 1, 1), cell='cluster', core=(.055, .13, .035), low=.42):
+def crown(b, c, r, cards, size, seed, tint=(1, 1, 1), cell='cluster', core=(.055, .13, .035), low=.42, hold=.74):
     """椭球树冠：内部一个暗色实心核挡住天空，外面铺叶片团面片。"""
     rnd = random.Random(seed)
     c, r = Vector(c), Vector(r if not isinstance(r, (int, float)) else (r, r, r))
-    b.ball('leaf', c, tuple(r * .74), *((8, 6) if cards > 12 else (5, 4)), color=lambda v: core)
+    if hold:
+        b.ball('leaf', c, tuple(r * hold), *((8, 6) if cards > 24 else (5, 4)), color=lambda v: core)
     for i in range(cards):
         z = 1 - 2 * (i + .5) / cards
         a = i * 2.39996 + rnd.uniform(-.3, .3)
@@ -112,40 +113,58 @@ def shrub(name='shrub', cards=30, size=.42, puffs=4):
     return b.build(60, into='leaf')
 
 
-# 树形：每团树冠的 (x, y, z, 半径)。第一团在主干顶上，其余从分叉处伸出
+# 树形：主干折线，以及每团叶子的 (x, y, z, 半径, 从主干第几个点伸出枝条；None 为不画枝)。
+# 叶团大小悬殊、左右不对称，之间留空，让枝条露出来（概念图 01 左侧那棵）。
 SHAPES = {
-    'oak': [(0, 0, 6.6, 2.5), (2.1, .3, 5.3, 1.8), (-2.1, .6, 5.6, 1.9), (.3, -2.0, 5.2, 1.75), (-.4, 2.0, 5.4, 1.7), (.7, .2, 8.2, 1.6)],
-    # 伞形：主干高、冠幅约 9.5 m，层次横向铺开
-    'elm': [(0, .2, 6.9, 2.0), (3.0, .5, 5.9, 1.75), (-2.9, .9, 6.3, 1.85), (.7, -2.9, 5.7, 1.7), (-.6, 2.9, 6.1, 1.7), (1.3, .9, 7.9, 1.45)],
-    # 直立：高约 12 m，窄冠
-    'poplar': [(0, 0, 6.2, 1.75), (.35, .2, 4.2, 1.45), (-.3, -.1, 8.3, 1.55), (.1, .1, 10.2, 1.1)],
+    'oak': ([(0, 0, -.8), (.05, 0, .5), (.38, .1, 1.9), (.25, .3, 3.3), (-.25, .1, 4.8), (-.1, 0, 6.6)],
+            [(-.3, .1, 7.7, 2.05, 5), (1.7, -.5, 6.9, 1.5, 4), (3.1, .5, 5.0, 1.55, 3), (-2.3, -.9, 6.0, 1.7, 4),
+             (-3.3, .9, 4.4, 1.15, 3), (.7, 2.3, 5.7, 1.6, 4), (.2, -2.6, 4.7, 1.4, 3), (-1.2, 2.2, 7.0, 1.25, None)]),
+    # 伞形：分叉低，冠幅约 10 m，几层叶盘错开
+    'elm': ([(0, 0, -.8), (-.1, 0, .5), (-.45, .1, 1.8), (-.1, .1, 3.2), (.5, 0, 4.6), (.8, .1, 6.2)],
+            [(1.0, .2, 7.2, 1.8, 5), (3.4, .3, 6.2, 1.5, 4), (-2.0, .9, 6.3, 1.65, 3), (-3.9, -.3, 5.2, 1.2, 3),
+             (.4, -2.7, 5.9, 1.5, 4), (1.6, 2.8, 5.5, 1.45, 3), (-.7, -.9, 7.6, 1.2, None)]),
+    # 直立：高约 12 m，窄冠，枝条上举
+    'poplar': ([(0, 0, -.8), (0, 0, .6), (.12, 0, 2.6), (-.1, .1, 5.0), (.1, 0, 7.6), (0, 0, 9.8)],
+               [(.55, .1, 4.3, 1.15, 2), (-.6, .2, 5.7, 1.3, 2), (.4, -.45, 7.2, 1.35, 3), (-.25, .35, 8.7, 1.2, 4), (.15, 0, 10.5, .95, None)]),
 }
 TINTS = {'oak': (1.42, 1.38, .92), 'elm': (2.05, 1.72, .78), 'poplar': (1.12, 1.36, 1.0)}
 BARK = '#76604a'
 
 
 def tree(name='oak', near=True, seed=1, height=9.0, shape='oak', b=None, at=(0, 0, 0)):
-    """阔叶树：粗干分叉，四到六团层叠的树冠（概念图 01）。给出 b 时只累积几何，用来拼成树丛。"""
+    """阔叶树：弯曲的主干、露在外面的枝条、大小不一的叶团。给出 b 时只累积几何，用来拼成树丛。"""
     own = b is None
     b = b or Builder(name)
     rnd = random.Random(seed)
     k, o = height / 9, Vector(at)
-    put = lambda pts: [tuple(o + Vector(p)) for p in pts]
-    fork = 3.6 if shape != 'poplar' else 5.5
-    b.tube('paint', put([(0, 0, -.8), (.1, 0, .4), (.28, .1, 1.9), (.1, .2, fork * k)]), [.75, .5, .4, .3], 8 if near else 4, BARK)
-    if near:                                         # 露出地面的板根
-        for i in range(5):
-            a = TAU * i / 5 + rnd.uniform(-.3, .3)
+    put = lambda pts: [tuple(o + Vector(p) * k) for p in pts]
+    trunk, puffs = SHAPES[shape]
+    if near:
+        b.tube('paint', put(trunk), [.72, .52, .40, .31, .21, .09], 7, BARK)
+        for i in range(4):                           # 露出地面的板根
+            a = TAU * i / 4 + rnd.uniform(-.4, .4)
             c, s = math.cos(a), math.sin(a)
-            b.tube('paint', put([(.3 * c, .3 * s, .95), (.62 * c, .62 * s, .3), (1.25 * c, 1.25 * s, -.12)]), [.2, .2, .06], 5, BARK)
-    puffs = SHAPES[shape]
-    for i, (x, y, z, r) in enumerate(puffs if near else puffs[:5]):
-        c = Vector((x, y, z)) * k + Vector((rnd.uniform(-.3, .3), rnd.uniform(-.3, .3), rnd.uniform(-.2, .2)))
-        if near and 0 < i < 5 and shape != 'poplar':
-            b.tube('paint', put([(.2, .15, 2.4 * k), tuple(c * .6 + Vector((0, 0, 1.2 * k))), tuple(c)]), [.22, .15, .06], 5, BARK)
-        crown(b, o + c, (r * k, r * k, r * (.82 if shape != 'poplar' else 1.15) * k), 34 if near else 12, (.92 if near else 1.3) * k, seed * 9 + i,
-              TINTS[shape] if near else tuple(1.18 * q for q in TINTS[shape]),    # 低模面片少，内核露得多，都要提亮才和近景接得上
-              core=(.09, .20, .055) if near else (.17, .33, .09))
+            b.tube('paint', put([(.3 * c, .3 * s, .95), (.62 * c, .62 * s, .3), (1.25 * c, 1.25 * s, -.12)]), [.2, .2, .06], 4, BARK)
+    else:
+        b.tube('paint', put([trunk[0], trunk[2], trunk[4]]), [.62, .4, .22], 4, BARK)
+    top = max(p[2] + p[3] for p in puffs)
+    floor = min(p[2] - p[3] for p in puffs)
+    tint = TINTS[shape]
+    if not near:                                     # 低模只留一个内核挡光，叶团本身不再各带一个
+        x, y, z, r, _ = puffs[0]
+        b.ball('leaf', tuple(o + Vector((x * .5, y * .5, z - .8)) * k), (r * .9 * k, r * .9 * k, r * .7 * k), 5, 4, color=lambda v: (.15, .29, .08))
+    for i, (x, y, z, r, joint) in enumerate(puffs):
+        c = Vector((x, y, z)) + Vector((rnd.uniform(-.2, .2), rnd.uniform(-.2, .2), rnd.uniform(-.15, .15)))
+        if joint is not None and (near or i in (2, 4)) and shape != 'poplar':
+            p = Vector(trunk[joint - 1])
+            mid = p.lerp(c, .55) + Vector((0, 0, -.35))
+            b.tube('paint', put([p, mid, c] if near else [p, c]), [.2, .13, .05] if near else [.18, .06], 4 if near else 3, BARK)
+        up = (z - floor) / (top - floor)             # 受光：顶上的叶团亮黄绿，压在下面的叶团沉到暗绿
+        g = (.66 + .52 * up) * (1 if near else 1.12)
+        warm = (tint[0] * (.86 + .2 * up) * g, tint[1] * g, tint[2] * (1.12 - .24 * up) * g)
+        flat = .74 if shape != 'poplar' else 1.2
+        crown(b, o + c * k, (r * rnd.uniform(1.0, 1.22) * k, r * rnd.uniform(.9, 1.1) * k, r * flat * k), 23 if near else 13,
+              (.62 * r ** .5 if near else .62 * r) * k, seed * 9 + i, warm, low=.26, core=(.11, .22, .06), hold=.52 if near else 0)
     return b.build(60, into='leaf') if own else None
 
 
@@ -231,3 +250,36 @@ def tuft(name='tuft', cell='tuft', width=.8, height=.62, n=3, tint=(1, 1, .9)):
         top = Vector((0, 0, height)) + lean
         b.card(cell, -s, s, s + top, -s + top, color=lambda v: tuple(q * (.62 + .5 * v.z / height) for q in tint), normals=[(0, 0, 1)] * 4)
     return b.build(60)
+
+
+def reed(name='reed', blades=15):
+    """前景的深色长草：一丛弯垂的叶片，每片 5 个三角形，不用贴图。"""
+    b = Builder(name)
+    rnd = random.Random(17)
+    for i in range(blades):
+        a = i * 2.39996
+        out, side = Vector((math.cos(a), math.sin(a), 0)), Vector((-math.sin(a), math.cos(a), 0))
+        ln, lean, w = rnd.uniform(.75, 1.35), rnd.uniform(.25, .75), rnd.uniform(.035, .055)
+        root = out * rnd.uniform(.02, .22)
+        at = lambda t: root + out * ln * lean * t ** 1.8 + Vector((0, 0, ln * (t - .38 * lean * t ** 3) - .06))
+        v = [q for t, k in ((0, .7), (.38, 1), (.74, .7)) for q in (at(t) - side * w * k, at(t) + side * w * k)] + [at(1)]
+        tone = rnd.uniform(.8, 1.2)
+        b.add('paint', v, [(0, 1, 3, 2), (2, 3, 5, 4), (4, 5, 6)],
+              lambda p, g=tone: tuple(q * g * (.55 + .75 * max(0, p.z)) for q in (.12, .30, .07)), None, None, [(0, 0, 1)] * 7)
+    return b.build(60, into='leaf')
+
+
+def dandelion(name='dandelion'):
+    """蒲公英：细茎加绒球，绒球由放射的细三角拼成。"""
+    b = Builder(name)
+    for j, (x, y, h, r) in enumerate(((0, 0, .78, .15), (.26, .12, .56, .12), (-.17, .22, .42, .11))):
+        c = Vector((x, y, h))
+        b.tube('paint', [(x * .6, y * .6, -.05), tuple(c)], [.012, .009], 3, '#7f9a4a')
+        b.ball('paint', tuple(c), r * .66, 6, 5, color=lambda v, c=c: tuple(q * (.62 + 1.6 * max(-.1, min(.2, v.z - c.z))) for q in (.90, .92, .84)))
+        for i in range(44):
+            z = 1 - 2 * (i + .5) / 44
+            a, s = i * 2.39996 + j, math.sqrt(1 - z * z)
+            d = Vector((s * math.cos(a), s * math.sin(a), z))
+            u, _ = _basis(d, i * 1.3)
+            b.add('paint', [c + d * r * .2, c + d * r - u * r * .1, c + d * r + u * r * .1], [(0, 1, 2)], '#f6f7f2', None, None, [(0, 0, 1)] * 3)
+    return b.build(60, into='leaf')

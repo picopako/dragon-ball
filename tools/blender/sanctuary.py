@@ -11,13 +11,15 @@ from common import PI, TAU, Builder, anchor, drop, export, link_copy, reset
 
 CRAGS = ((62, -46, 17, 12, 20), (84, -30, 22, 16, 30), (-66, -40, 15, 11, 15), (-92, -18, 24, 18, 26),
          (120, 40, 30, 24, 40), (-130, 60, 34, 26, 44), (60, 140, 30, 24, 36))      # 岩崖：x, y, 半宽, 半深, 高
+BOULDERS = ((-13, -84, 1.5), (-15, -82, .8), (-3, -75, 1.1), (18, -96, 1.7), (20.5, -95, .9), (27, -78, 1.8), (-22, -95, 1.2), (30, -90, 1),
+            (8.6, -95.4, 1.35), (-9.5, -98.5, 1.7), (9.5, -102, 1.5))      # 末三块在起飞点两侧，背后有灌木
 SEG = 144                        # 地面极坐标网格的方位分段
 RADII = [0, 14, 24, 34, 45, 56, 68, 80] + [80 * 1.125 ** i for i in range(1, 31)]
 SOLID = 30                       # 前 30 圈（到 1067 m）参与碰撞；筋斗云最远飞到 900 m
 
 
 def ease(a, b, v):
-    t = min(1, max(0, (v - a) / (b - a)))
+    t = min(1, max(0, (v - a) / (b - a)))        # b < a 时为递减
     return t * t * (3 - 2 * t)
 
 
@@ -25,12 +27,23 @@ def fbm(x, y, size, seed):
     return noise.noise(Vector((x / size, y / size, seed))) + .45 * noise.noise(Vector((x / size * 2.8, y / size * 2.8, seed + 6)))
 
 
-def height(x, y):
-    """塔底 70 m 内平坦，之外缓坡；340 m 起是连绵的山丘，挡住笔直的地平线。"""
+def lay(x, y):
+    """不含崖脚的地形：塔底 70 m 内平坦，之外缓坡；340 m 起是连绵的山丘，挡住笔直的地平线。"""
     d = math.hypot(x, y)
     n = fbm(x, y, 170, 3)
     hills = ease(330, 620, d) * (1 - .55 * ease(1100, 1900, d)) * max(0, .42 + fbm(x, y, 260, 21)) * 92
     return ease(70, 330, d) * (n * 20 + 5) + hills + ease(900, 1800, d) * 26 * (1 + n)
+
+
+def height(x, y):
+    """岩崖脚下堆起草坡，把石墩和草地接起来：只抬高已有的地面网格，不加面。"""
+    skirt = 0
+    for cx, cy, w, d, h in CRAGS:
+        q = math.hypot((x - cx) / (w + 4), (y - cy) / (d + 4))
+        if q < 2.1:
+            a = math.atan2(y - cy, x - cx)
+            skirt = max(skirt, h * (.30 + .12 * math.sin(a * 3 + cx)) * ease(2.1, .85, q))
+    return lay(x, y) + skirt
 
 
 def ground(x, y):
@@ -182,12 +195,28 @@ def meadow():
         link_copy(flower if patch > .34 and rnd.random() < .5 else grass, x, y, ground(x, y) - .03, rnd.uniform(0, TAU), rnd.uniform(.7, 1.4))
     for x, y, k in ((-15, -91, 1.1), (-17, -88, .8), (15.5, -94, 1.2), (18, -92.5, .9), (25, -85, 1.3), (-26, -80, 1.2)):
         link_copy(bush, x, y, height(x, y) - .1, x, k)
-    drop(grass + flower + bush)
+    reed, puff = foliage.reed(), foliage.dandelion()
+    tall = [(-3.6, -91.5, 7), (-6.2, -96.5, 9), (-4.2, -101, 8), (7.6, -92.2, 8), (6.6, -100.4, 8)]       # 起飞点四周的近景框
+    tall += [(x, y, 3) for x, y, r in BOULDERS] + [(rnd.uniform(-34, 34), rnd.uniform(-118, -52), 3) for _ in range(26)]
+    for x, y, m in tall:
+        for i in range(m):
+            a, d = i * 2.39996, .55 * math.sqrt(i) + (1.5 if m == 3 else 0)
+            u, w = x + d * math.cos(a), y + d * math.sin(a)
+            if abs(u - trail(w)) > 2.1 and math.hypot(u - UPA[0], w - UPA[1]) > 1.6:
+                link_copy(reed, u, w, ground(u, w) - .03, rnd.uniform(0, TAU), rnd.uniform(.75, 1.25) * (1.45 if m > 3 else 1))
+    for x, y in ((-4.6, -93.4), (-3.9, -98.2), (-7.4, -93.0), (6.0, -91.2), (8.8, -98.0), (-9, -89), (11, -91), (-6, -85), (9, -72), (-12, -78), (-5.4, -103), (5.2, -103)):
+        for i in range(3):
+            u, w = x + rnd.uniform(-.9, .9), y + rnd.uniform(-.9, .9)
+            link_copy(puff, u, w, ground(u, w), rnd.uniform(0, TAU), rnd.uniform(.8, 1.25))
+    for x, y, r in BOULDERS[-3:]:                    # 大石背后压着灌木
+        link_copy(bush, x + r * 1.25, y + r * .5, ground(x, y) - .15, x, r * .62)
+        link_copy(bush, x - r * .5, y + r * 1.2, ground(x, y) - .15, y, r * .5)
+    drop(grass + flower + bush + reed + puff)
 
 
 def crag(b, c, x, y, w, d, h, seed, seg=40, rows=12):
     """层状岩崖：侧壁沿噪声进退，顶上铺草。"""
-    base = height(x, y) - 2
+    base = lay(x, y) - 2
     prof = []
     for j in range(rows + 1):
         t = j / rows
@@ -230,7 +259,7 @@ def boulder(b, x, y, r, seed):
 def rocks(b, c):
     for k, (x, y, w, d, h) in enumerate(CRAGS):
         crag(b, c, x, y, w, d, h, k * 3.7)
-    for k, (x, y, r) in enumerate(((-13, -84, 1.5), (-15, -82, .8), (-3, -75, 1.1), (18, -96, 1.7), (20.5, -95, .9), (27, -78, 1.8), (-22, -95, 1.2), (30, -90, 1))):
+    for k, (x, y, r) in enumerate(BOULDERS):
         boulder(b, x, y, r, k * 2.3)
 
 

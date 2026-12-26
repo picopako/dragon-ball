@@ -11,7 +11,7 @@ const RANGES: Record<string, readonly [lod: number, cull: number, card?: number]
   towerband_plaster: [40, 700], towerrelief_plaster: [Infinity, 320], towerpost_plaster: [16, 130],
   cypress_leaf: [34, Infinity], fern_leaf: [Infinity, 190], tuft_leaf: [Infinity, 62], flower_leaf: [Infinity, 80],
   annexware_plaster: [9, 48], annexware_wood: [9, 48], annexware_porcelain: [9, 48], annexware_matte: [9, 48],
-  sedge_leaf: [Infinity, 60], thicket_leaf: [Infinity, 260], bush_leaf: [32, 300],
+  sedge_leaf: [Infinity, 60], reed_leaf: [Infinity, 75], dandelion_leaf: [Infinity, 32], thicket_leaf: [Infinity, 260], bush_leaf: [32, 300],
   oak_leaf: [60, Infinity, 140], elm_leaf: [60, Infinity, 140], poplar_leaf: [60, Infinity, 140], pine_leaf: [55, Infinity],
   grove_leaf: [Infinity, Infinity, 110],
 };
