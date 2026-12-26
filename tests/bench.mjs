@@ -37,6 +37,7 @@ try {
       return page.evaluate(() => window.__bench.results);
     };
     const rows = (await measure(ROUNDS)).map((r) => ({ ...r }));
+    const config = await page.evaluate(() => window.__bench.config());
     const textures = await page.evaluate(() => window.__bench.textureMB());
     const mark = (r) => { const m = median(r.passes.map((p) => p.costP95)); r.bad = r.passes.map((p) => Math.abs(p.costP95 / m - 1) > DRIFT); };
     rows.forEach(mark);
@@ -48,13 +49,17 @@ try {
     console.log(`  测后负载：${load()}`);
     for (const r of rows) {
       r.good = r.passes.filter((_, i) => !r.bad[i]);
-      for (const k of ['cost', 'costP95', 'cpu']) r[k] = median(r.good.map((p) => p[k]));
+      for (const k of ['cost', 'costP50', 'costP95', 'cpu']) r[k] = median(r.good.map((p) => p[k]));
       for (const k of ['calls', 'triangles']) r[k] = Math.max(...r.passes.map((p) => p[k]));
     }
+    const base = /tweak=([^&]*)/.exec(run.query)?.[1] ?? '无';
+    console.log(`  配置：${Object.entries(config).map((x) => x.join(' ')).join(' | ')} | BASE ${base} | 轮数 ${ROUNDS}`);
     console.table(rows.map((r) => ({
-      机位: r.view, 'P95中位': +r.costP95.toFixed(2), '均值中位': +r.cost.toFixed(2), 'CPU': +r.cpu.toFixed(2), calls: r.calls, 三角面k: Math.round(r.triangles / 1000),
+      机位: r.view, 'P50中位': +r.costP50.toFixed(2), 'P95中位': +r.costP95.toFixed(2), '均值中位': +r.cost.toFixed(2), 'CPU': +r.cpu.toFixed(2), calls: r.calls, 三角面k: Math.round(r.triangles / 1000),
       '各轮P95（✗=无效）': r.passes.map((p, i) => p.costP95.toFixed(1) + (r.bad[i] ? '✗' : '')).join(' '),
     })));
+    const worst = rows.reduce((a, r) => (r.costP95 > a.costP95 ? r : a));
+    console.log(`  结果：最慢机位 ${worst.view} | P50 ${worst.costP50.toFixed(2)} ms | P95 ${worst.costP95.toFixed(2)} ms`);
     const max = (k) => Math.max(...rows.map((r) => r[k]));
     if (!run.floor) {
       const thin = rows.filter((r) => r.good.length < ENOUGH).map((r) => r.view);

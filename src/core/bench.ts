@@ -108,6 +108,19 @@ export class Bench {
     renderer.setRenderTarget(null);
   };
 
+  /** 本次测量的实际配置，报告必须与数字写在一起。 */
+  config() {
+    const { renderer, quality, perf } = this.engine, { target } = perf, { now } = quality;
+    const size = target ?? renderer.domElement;
+    return {
+      TIER: quality.tier,
+      分辨率系数: target ? `scale ${now.scale}` : `不适用（scale 只作用于头显）；dpr ${renderer.getPixelRatio()}，上限 ${now.dpr}`,
+      viewport: this.pair ? `${size.width / 2}×${size.height} ×2 眼` : `${size.width}×${size.height}`,
+      画到: target ? `离屏目标 ${target.samples}x MSAA` : '网页画布',
+      画质: `post ${+now.post} bloom ${+(now.post && now.bloom)} ink ${+(now.post && now.ink)} shadow ${now.shadow} ibl ${+now.ibl} surface ${now.surface} puffs ${now.puffs} reach ${now.reach}`,
+    };
+  }
+
   /** 估算显存中的纹理体积（含 mipmap、阴影贴图与环境贴图）。 */
   textureMB() {
     const seen = new Set<Texture>();

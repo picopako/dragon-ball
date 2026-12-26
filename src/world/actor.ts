@@ -24,7 +24,7 @@ export class Actor {
   waving = 0;
   /** 正在说话：嘴部开合。 */
   talking = false;
-  private readonly parts: Partial<Record<'body' | 'head' | 'eyes' | 'mouth' | 'lips' | 'arm' | 'armb' | 'tail' | 'sash', Object3D>> = {};
+  private readonly parts: Partial<Record<'body' | 'head' | 'eyes' | 'mouth' | 'lips' | 'fine' | 'arm' | 'armb' | 'tail' | 'sash', Object3D>> = {};
   private wave = 0;
   private readonly detailed: Mesh[] = [];
   private readonly distant: Mesh[] = [];
@@ -35,7 +35,7 @@ export class Actor {
     model.traverse((o) => {
       if (o instanceof Mesh) meshes.push(o);
       else {
-        const part = /_(body|head|eyes|mouth|lips|armb|arm|tail|sash)$/.exec(o.name)?.[1];
+        const part = /_(body|head|eyes|mouth|lips|fine|armb|arm|tail|sash)$/.exec(o.name)?.[1];
         if (part) this.parts[part as keyof typeof this.parts] = o;
       }
     });
@@ -48,7 +48,7 @@ export class Actor {
       }
       this.detailed.push(mesh);
       mesh.castShadow = mesh.receiveShadow = true;
-      if (!outline || [this.parts.eyes, this.parts.mouth, this.parts.lips].includes(mesh.parent!)) continue;
+      if (!outline || [this.parts.eyes, this.parts.mouth, this.parts.lips, this.parts.fine].includes(mesh.parent!)) continue;
       const line = new Mesh(mesh.geometry, OUTLINE);
       mesh.add(line);
     }
@@ -61,6 +61,9 @@ export class Actor {
     return this;
   }
 
+  private tilt = 0;
+  private nod = 0;
+
   headPosition(out: Vector3) {
     return out.copy(this.root.position).setY(this.root.position.y + this.height * this.root.scale.y);
   }
@@ -72,8 +75,13 @@ export class Actor {
     for (const o of this.distant) o.visible = !near;
   }
 
-  faceTo(target: Vector3) {
-    this.heading = Math.atan2(target.x - this.root.position.x, target.z - this.root.position.z);
+  /** 身体转向目标，头再抬起或低下看它的脸（俯仰夹在 -0.2～0.5 弧度，约 -11°～29°）。target 为脚底位置。 */
+  faceTo(target: Vector3, eyes = 1.6) {
+    const { x, y, z } = this.root.position;
+    const dx = target.x - x, dz = target.z - z;
+    this.heading = Math.atan2(dx, dz);
+    const rise = target.y + eyes - (y + this.height * 0.8);
+    this.tilt = Math.max(-0.2, Math.min(0.5, Math.atan2(rise, Math.hypot(dx, dz))));
   }
 
   update(dt: number, time: number) {
@@ -84,7 +92,8 @@ export class Actor {
     this.wave += (this.waving - this.wave) * damp(5, dt);
     body?.scale.set(1 + breath * 0.006, 1 + breath * 0.010, 1 + breath * 0.012);
     // 头比胸口慢半拍，偶尔歪一下
-    head?.rotation.set(Math.sin(t * 2.1 - 0.7) * 0.018, Math.sin(t * 0.37) * 0.10, Math.sin(t * 0.53 + 1) * 0.045);
+    this.nod += (this.tilt - this.nod) * damp(4, dt);
+    head?.rotation.set(Math.sin(t * 2.1 - 0.7) * 0.018 - this.nod, Math.sin(t * 0.37) * 0.10, Math.sin(t * 0.53 + 1) * 0.045);
     // 每 3.7 秒眨一次眼，历时约 0.16 秒
     const blink = Math.abs(((t % 3.7) - 0.08) / 0.08);
     if (eyes) eyes.scale.y = blink < 1 ? Math.max(0.01, blink) : 1;

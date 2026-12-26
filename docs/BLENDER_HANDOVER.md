@@ -221,10 +221,11 @@ npm run build && node tests/zoom.mjs gong ground 9,2.4,90 6,1.4,84 50
 | `band(b, tree, [(角度, z)…])` | 贴着身体绕行的带子：领口、背带、头带 |
 | `figure.finish(名, 部件)` | 建层级、统一烘 AO、导出 |
 
-部件是 `{名: (Builder, 枢轴[, 父部件])}`，名字固定为 `body head eyes mouth lips arm armb tail sash`，除 `body` 外都可省略。`src/world/actor.ts` 按后缀取用：
+部件是 `{名: (Builder, 枢轴[, 父部件])}`，名字固定为 `body head eyes mouth lips fine arm armb tail sash`，除 `body` 外都可省略。`src/world/actor.ts` 按后缀取用：
 
 - `body` 呼吸；`head` 轻摆；`eyes` 竖向压扁即眨眼，闭眼的黑线画在 `head` 上，平时被眼睛盖住。
 - 嘴二选一：`mouth` 平时张开（小悟空、乌帕），`lips` 平时压扁藏在唇线后面（卡林仙人、天神）；说话时都按竖向缩放开合，枢轴放在嘴的高度。
+- `fine` 放胡须一类的细毛，不描边：描边最少宽 1.6 mm，会把它们撑粗。
 - `arm` 是挥手的那只，枢轴在哪一侧由模型决定，运行时自动取反；`tail`、`sash` 摆动。
 - 没有骨骼蒙皮，关节处让两个部件互相插入一段，转动时才不露缝。
 
@@ -246,16 +247,16 @@ TIME=40.78 node tests/zoom.mjs blink @goku 20,0.9,2 0.95 30                     
 | --- | --- | --- | --- | --- |
 | 小悟空 | 1.21（含发 1.51） | 1 : 3.0 | 脸在 `kid_face()`，与乌帕共用 | 发束：`goku()` 里的 `lock` 列表 |
 | 乌帕 | 约 1.5 | — | `gap=.03` 是双眼外移量 | 流苏：`upa()` 上层 22 缕 |
-| 卡林仙人 | 2.70（不含耳） | 1 : 4.5 | 颈长 0.20，吻部前突 0.14，耳高出颅顶 0.22 | 眼睛睁开程度：`OPEN`；吻部：`cat()` 的 `muzzle`；体型：`body = loft(...)` 每行是（x, y, z, 半宽, 半厚） |
-| 天神 | 2.02（不含触角） | 1 : 4.6 | 额纹 4 道深 8 mm，耳长 0.25 | 皱纹位置与深度：`furrow()`；下颌宽窄：`elder()` 的 `side`；肤色双色：`SKIN`、`FOLD` |
+| 卡林仙人 | 0.70（不含耳） | 1 : 3.53 | 按设计单位建模，`Builder.at(scale=K)` 整体缩放；改身高只改 `HEIGHT`，并同步 `world.ts` 里含耳的高度 | 眼睛睁开程度：`OPEN`；吻部：`cat()` 的 `muzzle`；体型：`body = loft(...)` 每行是（x, y, z, 半宽, 半厚） |
+| 天神 | 2.06（不含触角） | 1 : 4.34 | 额纹 4 道深 8 mm，耳长 0.25 | 皱纹位置与深度：`furrow()`；下颌宽窄：`elder()` 的 `side`；肤色双色：`SKIN`、`FOLD`；披褂褶子：`pleats` 每项是（离正中角度，深度，半宽） |
 
 验收固定拍四张：全身正面、全身侧面、脸部特写、仰视 3/4。不要只拍半身，看不出头身比。
 
 ```bash
-node tests/zoom.mjs korin-front @korin 0,1.6,5.6 1.55 36 -- korin-side @korin 90,1.6,5.6 1.55 36 \
-  -- korin-face @korin 12,2.42,1.75 2.42 34 -- korin-low @korin 38,0.5,4.6 1.65 42
+node tests/zoom.mjs korin-front @korin 0,0.45,1.55 0.40 34 -- korin-side @korin 90,0.45,1.55 0.40 34 \
+  -- korin-face @korin 12,0.63,0.62 0.62 30 -- korin-low @korin 38,0.14,1.3 0.42 40
 TIME=42 node tests/zoom.mjs kami-front @kami 0,1.2,4.6 1.15 36 -- kami-side @kami 90,1.2,4.6 1.15 36 \
-  -- kami-face @kami -16,1.84,1.25 1.86 34 -- kami-low @kami -38,0.4,3.6 1.25 42
+  -- kami-face @kami -16,1.86,1.3 1.84 34 -- kami-low @kami -38,0.4,3.6 1.25 42
 ```
 
 默认时刻 `TIME=40.5` 时天神正在眨眼，看眼睛要换成 42。
