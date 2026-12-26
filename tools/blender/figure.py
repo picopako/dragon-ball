@@ -103,13 +103,17 @@ def skull(b, center, r, color, shape, seg=40, rows=28, lats=None, lons=None):
 
 
 class Face:
-    """把平面图形投影到曲面上。坐标为正视图的 (x, z)；back=True 时从背后投。"""
+    """把平面图形投影到曲面上。坐标为正视图的 (x, z)；back=True 时从背后投，yaw 把投影方向绕竖轴再转一个角度（弧度）。
 
-    def __init__(self, b, tree, back=False):
-        self.b, self.tree, self.s = b, tree, 1 if back else -1
+    rings: shape / oval 由中心向外的圈数；曲率小的贴片用 3～4 圈就贴得住。
+    """
+
+    def __init__(self, b, tree, back=False, yaw=0.0, rings=7):
+        self.b, self.tree, self.s, self.rings = b, tree, 1 if back else -1, rings
+        self.turn = Matrix.Rotation(yaw, 3, 'Z')
 
     def hit(self, x, z, off):
-        p, n, *_ = self.tree.ray_cast(Vector((x, self.s * 2, z)), Vector((0, -self.s, 0)))
+        p, n, *_ = self.tree.ray_cast(self.turn @ Vector((x, self.s * 2, z)), self.turn @ Vector((0, -self.s, 0)))
         if p is None:
             raise ValueError(f'贴片超出曲面: {x:.3f}, {z:.3f}')
         return p + n * off, n
@@ -131,10 +135,11 @@ class Face:
         self.b.add('paint', verts, faces, color, normals=normals)
 
     def shape(self, outline, color, off=.002, center=None):
-        """星形区域：由中心向外铺七圈。"""
+        """星形区域：由中心向外铺 rings 圈。"""
         cx, cz = center or (sum(p[0] for p in outline) / len(outline), sum(p[1] for p in outline) / len(outline))
         ring = [*outline, outline[0]]
-        self.grid([[(cx + (x - cx) * t, cz + (z - cz) * t) for x, z in ring] for t in (.001, .15, .3, .45, .6, .75, .88, 1)], color, off)
+        self.grid([[(cx + (x - cx) * t, cz + (z - cz) * t) for x, z in ring] for t in
+                   ((.001, .15, .3, .45, .6, .75, .88, 1) if self.rings == 7 else (.001, *((k + 1) / self.rings for k in range(self.rings))))], color, off)
 
     def oval(self, x, z, rx, rz, color, off=.002, tilt=0.0, n=24):
         c, s = math.cos(tilt), math.sin(tilt)
@@ -168,6 +173,59 @@ def lock(b, base, tip, width, color, bend=(0, 0, 0), thick=.55, front=FRONT, seg
         w = width * (1 - t ** 1.7) * (.82 + .5 * t * (1 - t)) + .0012
         rows.append((*c, w, w * thick))
     loft(b, rows, color, seg, 1, front, (1, 0))
+
+
+def _keyed(b, verts, faces, values, color):
+    """按顶点上的标量上色：color(q) 返回线性 RGB。"""
+    lut = {tuple(round(c, 5) for c in v): q for v, q in zip(verts, values)}
+    b.add('paint', verts, faces, lambda v: color(lut[tuple(round(c, 5) for c in v)]))
+
+
+def _mix(a, c):
+    lo, hi = srgb(a), srgb(c)
+    return lambda q: tuple(x + (y - x) * q for x, y in zip(lo, hi))
+
+
+def tuft(b, path, color, gloss=None, thick=.7, front=FRONT, seg=9, steps=3, at=None):
+    """厚发瓣：path 为 [(x, y, z, 半宽)]，末点收尖。gloss 为沿瓣身中段的一条高光色，不加几何；at 为高光所在的边序号。"""
+    rows = [(*q, q[3] * thick) for q in path]
+    v, f = loft(Builder('tmp'), rows, color, seg, steps, front, (.6, 0))
+    if not gloss:
+        b.add('paint', v, f, color)
+        return
+    n = len(v) // seg
+    at = round(seg * .72) if at is None else at
+    _keyed(b, v, f, [math.sin(PI * min(1, max(0, (i // seg / (n - 1) - .22) / .62))) if i % seg == at else 0 for i in range(len(v))],
+           _mix(color, gloss))
+
+
+def cloth(b, rows, lit, dark, seg=22, steps=4, n=5, k=.08, twist=.6, phase=0.0, amp=lambda t: 1, front=FRONT, caps=(1, 1)):
+    """布料：窄谷宽脊的褶，谷底同时压暗。amp(t) 为沿长度的褶深。返回 (verts, faces)。"""
+    deep = []
+
+    def fold(t, a):
+        q = max(0, math.sin(n * a + twist * TAU * t + phase)) ** 3 * amp(t)
+        deep.append(min(1, q))
+        return 1 + k * (.3 * amp(t) - q)
+    v, f = loft(Builder('tmp'), rows, lit, seg, steps, front, caps, fold)
+    _keyed(b, v, f, deep, _mix(lit, dark))
+    return v, f
+
+
+def fringe(b, strips, color, tip=None):
+    """流苏：每根一条三棱片（6 点 5 面）。strips: [(根, 尖, 外法线, 半宽)]"""
+    for p, q, n, w in strips:
+        p, q, n = Vector(p), Vector(q), Vector(n).normalized()
+        u = (q - p).cross(n).normalized() * w
+        v = [p - u, p + u, p + n * w * 1.1, q - u * .7, q + u * .7, q + n * w * .8]
+        f = [(0, 3, 5, 2), (2, 5, 4, 1), (1, 4, 3, 0), (3, 4, 5), (0, 2, 1)]
+        c = sum(v, Vector()) / 6
+        o = []
+        for g in f:
+            a = (v[g[1]] - v[g[0]]).cross(v[g[2]] - v[g[0]])
+            m = sum((v[i] for i in g), Vector()) / len(g)
+            o.append(g if a.dot(m - c) > 0 else g[::-1])
+        b.add('paint', v, o, color)
 
 
 def hand(b, m, color, pose='open', s=1, k=1.0):
