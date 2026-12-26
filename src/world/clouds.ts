@@ -1,0 +1,356 @@
+import {
+  BufferGeometry, CircleGeometry, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedBufferGeometry,
+  InstancedInterleavedBuffer, InterleavedBufferAttribute, Mesh, PlaneGeometry, ShaderMaterial, Vector3,
+} from 'three';
+import { CLOUD_HALF, CLOUD_Y, LOOKOUT_Y, SUN_DIR } from '../core/config';
+import { seeded, smoothstep } from '../core/math';
+import type { Tier } from '../core/quality';
+import { HORIZON } from './sky';
+import type { CloudMaps } from './textures';
+
+/** 云海底面高度；贴图高度加上去后云顶约在 530 m，贴着神殿碗底。 */
+const SEA_BASE = CLOUD_Y - 62;
+
+/** 塔顶脚下那层云海的底面，云顶约在 200 m，远低于观景台，俯看才像云而不是雪山。 */
+const DECK_SEA_BASE = 130;
+
+/** 云的统一配色（线性 HDR）：暗部淡紫灰，亮部奶油白，逆光边缘偏金。 */
+const PALETTE = /* glsl */ `
+  const vec3 SHADE = vec3(0.40, 0.345, 0.38);
+  const vec3 WARM = vec3(0.92, 0.68, 0.40);
+  const vec3 LIGHT = vec3(1.75, 1.52, 1.12);
+  const vec3 HAZE = vec3(${HORIZON.toArray().map((v) => v.toFixed(3)).join(', ')}); // 与天空地平线同色
+  vec3 cloudColor(float light, float warmth) {
+    vec3 low = mix(SHADE, WARM, warmth);
+    return mix(mix(low, WARM * 1.12, smoothstep(0.0, 0.45, light) * 0.75), LIGHT, smoothstep(0.18, 0.95, light));
+  }`;
+
+/** 以镜头为中心的极坐标网格：近处细、远处粗，直达地平线。 */
+function polarGrid(rings: number, segments: number, inner: number, outer: number) {
+  const position = [0, 0, 0], index: number[] = [];
+  for (let j = 0; j < rings; j++) {
+    const r = inner * (outer / inner) ** (j / (rings - 1));
+    for (let i = 0; i < segments; i++) {
+      const a = ((i + (j % 2) * 0.5) / segments) * Math.PI * 2;
+      position.push(Math.cos(a) * r, 0, Math.sin(a) * r);
+    }
+  }
+  for (let i = 0; i < segments; i++) index.push(0, 1 + ((i + 1) % segments), 1 + i);
+  for (let j = 0; j < rings - 1; j++) {
+    for (let i = 0; i < segments; i++) {
+      const n = (i + 1) % segments, a = 1 + j * segments, b = a + segments;
+      index.push(a + i, a + n, b + i, a + n, b + n, b + i);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(position, 3));
+  g.setIndex(index);
+  return g;
+}
+
+interface Puff { x: number; y: number; z: number; size: number; cell: number; alpha: number; /** 1 = 只在塔顶高度附近出现 */ high: number }
+
+/** 一组朝向镜头的积云面片：六向光照贴图按太阳方向混合，远处先画。 */
+class PuffField {
+  readonly mesh: Mesh<InstancedBufferGeometry, ShaderMaterial>;
+  private readonly data: Float32Array;
+  private readonly buffer: InstancedInterleavedBuffer;
+  private readonly last = new Vector3(Infinity, 0, 0);
+  private lastCount = -1;
+
+  constructor(private readonly puffs: Puff[], material: ShaderMaterial) {
+    const g = new InstancedBufferGeometry();
+    const quad = new PlaneGeometry(1, 1);
+    g.setAttribute('position', quad.attributes.position);
+    g.setIndex(quad.index);
+    this.data = new Float32Array(puffs.length * 8);
+    this.buffer = new InstancedInterleavedBuffer(this.data, 8, 1).setUsage(DynamicDrawUsage) as InstancedInterleavedBuffer;
+    g.setAttribute('aPlace', new InterleavedBufferAttribute(this.buffer, 4, 0));
+    g.setAttribute('aLook', new InterleavedBufferAttribute(this.buffer, 4, 4));
+    this.mesh = new Mesh(g, material);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 200; // 天空之后，叠在云海与远景之上
+  }
+
+  /** 只在镜头移动较多时重新排序；数量按档位截取，前面的是最重要的几朵。 */
+  update(camera: Vector3, share: number) {
+    const count = Math.ceil(this.puffs.length * share);
+    if (count === this.lastCount && this.last.distanceToSquared(camera) < 9) return;
+    this.last.copy(camera);
+    this.lastCount = count;
+    const d2 = (p: Puff) => (p.x - camera.x) ** 2 + (p.y - camera.y) ** 2 + (p.z - camera.z) ** 2;
+    this.puffs.slice(0, count).sort((a, b) => d2(b) - d2(a)).forEach((p, i) => {
+      this.data.set([p.x, p.y, p.z, p.size, p.cell, p.alpha, p.high, 0], i * 8);
+    });
+    this.buffer.needsUpdate = true;
+    this.mesh.geometry.instanceCount = count;
+  }
+}
+
+/**
+ * 云分三部分，明暗全部来自离线烘焙，运行时没有光线步进：
+ *  1. 云海：不透明的起伏网格，团块高度、自阴影、谷底遮蔽都在贴图里，两种尺度叠加出近高远平的层次；
+ *  2. 积云：体积云渲染成的面片，立在云海上打破轮廓，云下则环绕塔身；
+ *  3. 薄云：从云下仰望时的一层半透明面片。
+ */
+export class Clouds {
+  readonly group = new Group();
+  private readonly sea: Mesh;
+  private readonly sheet: Mesh;
+  private readonly above: PuffField;
+  private readonly below: PuffField;
+  private readonly shared;
+
+  constructor(maps: CloudMaps, private readonly tier: Tier) {
+    this.shared = {
+      uSea: { value: maps.sea }, uA: { value: maps.puffA }, uB: { value: maps.puffB },
+      uTime: { value: 0 }, uSun: { value: SUN_DIR }, uHead: { value: new Vector3() },
+      /** 穿云程度，越大越白。 */
+      uWhite: { value: 0 },
+      /** 云海之上暗部偏暖（概念图 03），云下偏蓝（概念图 01 / 02）。 */
+      uWarm: { value: 1 },
+      /** 云海不透明度：云上为 1；塔顶高度的脚下云层随高度淡入。 */
+      uSolid: { value: 1 },
+    };
+    this.sea = this.makeSea();
+    this.sheet = this.makeSheet();
+    const material = this.puffMaterial();
+    this.above = new PuffField(this.scatterAbove(270), material);
+    this.below = new PuffField(this.scatterBelow(140), material);
+    this.group.add(this.sea, this.sheet, this.above.mesh, this.below.mesh);
+  }
+
+  private makeSea() {
+    const material = new ShaderMaterial({
+      uniforms: this.shared,
+      vertexShader: /* glsl */ `
+        uniform sampler2D uSea;
+        uniform float uTime, uWarm;
+        uniform vec3 uHead;
+        varying vec3 vPos;
+        void main() {
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          float dist = length(position.xz);
+          float lod = clamp(log2(max(dist, 1.0) * 0.034) + 1.6, 1.6, 5.5);
+          vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
+          float near = textureLod(uSea, (w.xz + drift) / 900.0, lod).r;
+          float wide = textureLod(uSea, (w.xz + drift) / 3100.0 + 0.37, 5.0).r;
+          w.y += (near * mix(64.0, 40.0, uWarm) * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0) * mix(0.3, 1.0, uWarm); // 塔下那层压平，否则俯看像雪山
+          // 镜头附近压低云面，贴着云飞时不会钻进网格里
+          w.y = min(w.y, uHead.y - 9.0 + dist * 0.16);
+          vPos = w.xyz;
+          gl_Position = projectionMatrix * viewMatrix * w;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uSea;
+        uniform float uTime, uWhite, uSolid, uWarm;
+        uniform vec3 uSun, uHead;
+        varying vec3 vPos;
+        ${PALETTE}
+        void main() {
+          vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
+          vec2 p = vPos.xz + drift;
+          vec4 near = texture2D(uSea, p / 900.0, 1.8);
+          vec4 wide = textureLod(uSea, p / 3100.0 + 0.37, 5.0);
+          vec3 view = vPos - uHead;
+          float dist = length(view);
+          view /= max(dist, 1.0);
+          float light = near.g * mix(0.75, 1.25, wide.g);
+          float open = near.b;
+          // 小一号的同类团块骑在大团上，花椰菜状的层次由它给（概念图 03）
+          vec4 fine = texture2D(uSea, p / 171.0 + 0.21, 1.6);
+          float curl = uWarm * (1.0 - smoothstep(500.0, 1500.0, dist));
+          light = light * 0.72 + open * 0.36 - 0.02; // 受光与背光拉开，云海才有团块感
+          light += curl * ((fine.g - 0.42) * 0.32 + (fine.b - 0.5) * 0.30);
+          light = mix(light, smoothstep(0.16, 0.92, light), 0.9 * uWarm);
+          // 团块之间的沟压暗、偏冷，亮面才有前后层次（概念图 03）
+          float soft = textureLod(uSea, p / 900.0, 4.2).r;
+          float gap = uWarm * (1.0 - smoothstep(0.16, 0.50, soft * 0.65 + near.r * 0.35));
+          // 神殿投在云上的影子
+          vec2 fall = (vPos.xz + uSun.xz / uSun.y * (${LOOKOUT_Y.toFixed(1)} - vPos.y)) / 66.0;
+          light *= mix(1.0, mix(0.42, 1.0, smoothstep(0.72, 1.25, length(fall))), uWarm);
+          vec3 col = cloudColor(light, 0.25 + 0.5 * wide.r) * mix(0.84, 1.0, smoothstep(0.1, 0.6, open));
+          col *= mix(vec3(0.97, 0.98, 1.0), vec3(1.04, 0.94, 0.74), uWarm); // 云上午后暖光（概念图 03 的奶油金），塔顶偏白
+          col *= mix(vec3(1.0), vec3(0.80, 0.77, 0.86), gap * (1.0 - 0.6 * smoothstep(700.0, 2600.0, dist)));
+          // 逆光看去，薄的云顶透出金边
+          float back = pow(max(dot(view, normalize(uSun * vec3(1.0, 0.35, 1.0))), 0.0), 3.0);
+          col += vec3(0.95, 0.66, 0.34) * back * smoothstep(0.45, 0.85, near.r) * (1.0 - near.g) * 0.5;
+          col = mix(col, vec3(1.02, 0.90, 0.70), smoothstep(900.0, 3400.0, dist) * 0.30);
+          col = mix(col, HAZE, smoothstep(2600.0, 4800.0, dist));
+          col = mix(col, vec3(1.15, 1.13, 1.08), uWhite * smoothstep(0.0, 70.0, dist));
+          // 塔顶看下去，云谷处露出蓝色大地（概念图 02）
+          float solid = mix(smoothstep(0.40, 0.80, near.r * 0.7 + wide.r * 0.7) * uSolid * 0.94, 1.0, uWarm);
+          gl_FragColor = vec4(col, solid);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    const mesh = new Mesh(polarGrid(92, 136, 10, 4950), material);
+    mesh.position.y = SEA_BASE;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 50;
+    return mesh;
+  }
+
+  private puffMaterial() {
+    return new ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: this.shared,
+      vertexShader: /* glsl */ `
+        attribute vec4 aPlace, aLook;
+        uniform vec3 uSun, uHead;
+        uniform float uTime;
+        varying vec2 vUv, vCellUv;
+        varying vec3 vSun, vWorld;
+        varying float vAlpha, vFlip;
+        void main() {
+          vec3 c = aPlace.xyz;
+          c.xz += vec2(sin(uTime * 0.013 + c.x), cos(uTime * 0.011 + c.z)) * aPlace.w * 0.05;
+          vec3 f = normalize(uHead - c);
+          vec3 r = normalize(cross(vec3(0.0, 1.0, 0.0), f));
+          vec3 u = normalize(mix(vec3(0.0, 1.0, 0.0), cross(f, r), 0.75));
+          vec3 w = c + (r * position.x + u * (position.y + 0.30)) * aPlace.w;
+          vWorld = w;
+          vUv = position.xy + 0.5;
+          float cell = mod(aLook.x, 8.0);
+          vFlip = step(7.5, aLook.x);
+          vec2 q = vUv;
+          if (vFlip > 0.5) q.x = 1.0 - q.x;
+          vCellUv = (vec2(mod(cell, 4.0), floor(cell / 4.0)) + clamp(q, 0.004, 0.996)) / vec2(4.0, 2.0);
+          vSun = vec3(dot(uSun, r), dot(uSun, u), dot(uSun, f));
+          vAlpha = aLook.y * mix(1.0, smoothstep(185.0, 270.0, uHead.y), aLook.z);
+          gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uA, uB;
+        uniform vec3 uHead, uSun;
+        uniform float uWhite, uWarm;
+        varying vec2 vUv, vCellUv;
+        varying vec3 vSun, vWorld;
+        varying float vAlpha, vFlip;
+        ${PALETTE}
+        void main() {
+          vec4 a = texture2D(uA, vCellUv);
+          float dist = distance(vWorld, uHead);
+          float alpha = a.a * vAlpha * smoothstep(22.0, 110.0, dist) * (1.0 - uWhite * 0.9);
+          if (alpha < 0.004) discard;
+          vec3 b = texture2D(uB, vCellUv).rgb;
+          float side = (vSun.x > 0.0) == (vFlip < 0.5) ? a.r : a.g;
+          // 压低正面分量：正午顺光也保留侧光的体积感
+          vec3 k = vSun * vSun * vec3(1.0, 1.0, 0.45);
+          k /= k.x + k.y + k.z;
+          float light = side * k.x + (vSun.y > 0.0 ? a.b : b.b) * k.y + (vSun.z > 0.0 ? b.r : b.g) * k.z;
+          light = light * 0.86 + a.b * 0.16;
+          light = smoothstep(mix(0.10, 0.20, uWarm), 1.02, light);
+          // 积云的暗面映着天光，偏淡蓝紫；受光面是奶油白（概念图 02）
+          vec3 col = mix(uWarm > 0.5 ? vec3(0.47, 0.355, 0.27) : vec3(0.44, 0.50, 0.68), mix(vec3(1.0, 0.80, 0.56), vec3(0.98, 0.72, 0.42), uWarm), smoothstep(0.0, 0.5, light));
+          col = mix(col, LIGHT, smoothstep(0.3, 0.95, light));
+          if (uWarm > 0.5) col *= vec3(1.04, 0.95, 0.76);
+          // 云底落在云海的影子里，积云才立得起来
+          col *= mix(mix(vec3(1.0), vec3(0.62, 0.55, 0.56), uWarm), vec3(1.0), smoothstep(0.12, 0.62, vUv.y));
+          // 光穿过薄处：逆光时整圈透亮，侧光时朝阳一侧的边缘也泛出暖色
+          float back = pow(max(-vSun.z, 0.0), 1.5) + 0.35 * side * k.x;
+          col += vec3(1.25, 0.98, 0.66) * back * (1.0 - smoothstep(0.25, 0.95, a.a)) * 0.75;
+          col = mix(col, uWarm > 0.5 ? vec3(0.95, 0.86, 0.74) : HAZE * 1.12, smoothstep(900.0, 4200.0, dist) * 0.55);
+          gl_FragColor = vec4(col, alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+  }
+
+  /** 云上：天际云墙、中景云垛、碗底附近的几缕薄云。交错排列，低档截取前若干朵时三类都有。 */
+  private scatterAbove(count: number) {
+    const rnd = seeded(17);
+    return Array.from({ length: count }, (_, i): Puff => {
+      const kind = i % 6, u = i / count, out = 100 + 1700 * u ** 1.35 + rnd() * 60;
+      // 中景云垛排成绕神殿的三条螺旋臂，臂间露出云海的暗谷；天际云墙与碗底薄云仍均匀分布
+      const a = kind > 1 ? (i % 3) * 2.0944 + 2.3 * Math.log(out / 100) + (rnd() - 0.5) * 0.75 : i * 2.39996 + rnd() * 0.9;
+      const [d, size, y, alpha] = kind === 0 ? [2000 + rnd() * 2100, 200 + rnd() * 330, SEA_BASE + 84, 1]
+        : kind === 1 && u < 0.5 ? [84 + rnd() * 60, 40 + rnd() * 34, 508 + rnd() * 30, 0.85]
+          : [out, 92 + out * 0.15 + rnd() * 70, SEA_BASE + 30 + rnd() * 36, 1];
+      return { x: Math.cos(a) * d, y, z: Math.sin(a) * d, size, cell: Math.floor(rnd() * 16), alpha, high: 0 };
+    });
+  }
+
+  /** 云下：天际积云、绕塔云朵，以及只在塔顶高度出现的脚下云层。 */
+  private scatterBelow(count: number) {
+    const rnd = seeded(23);
+    return Array.from({ length: count }, (_, i): Puff => {
+      const kind = i % 6, a = rnd() * Math.PI * 2;
+      const [d, size, y, high] = kind < 2 ? [1100 + rnd() * 1500, 420 + rnd() * 620, 60 + rnd() * 90, 0]
+        : kind === 2 ? [190 + rnd() * 620, 70 + rnd() * 120, 200 + rnd() * 120, 0]
+          : this.floor(rnd() ** 1.4 * 1250, rnd);
+      return { x: Math.cos(a) * d, y, z: Math.sin(a) * d, size, cell: Math.floor(rnd() * 16), alpha: 1, high };
+    });
+  }
+
+  /** 塔顶脚下的云层：越远越大，云顶低于观景台。 */
+  private floor(out: number, rnd: () => number) {
+    const size = 75 + out * 0.17 + rnd() * 70;
+    return [80 + out, size, 250 - size * 0.62 - rnd() * 60, 1];
+  }
+
+  private makeSheet() {
+    const material = new ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+      uniforms: this.shared,
+      vertexShader: /* glsl */ `
+        varying vec3 vPos;
+        void main() {
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          vPos = w.xyz;
+          gl_Position = projectionMatrix * viewMatrix * w;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uSea;
+        uniform float uTime;
+        uniform vec3 uHead;
+        varying vec3 vPos;
+        void main() {
+          vec2 w = vec2(uTime * 1.6, uTime * 0.7);
+          float n = texture2D(uSea, (vPos.xz + w) / 2300.0).a * 0.62 + texture2D(uSea, (vPos.xz - w * 0.6) / 620.0 + 0.37).a * 0.38;
+          float dist = distance(vPos, uHead);
+          float a = smoothstep(0.53, 0.68, n) * 0.6;
+          a *= smoothstep(1.0, 16.0, abs(uHead.y - vPos.y)) * (1.0 - smoothstep(1500.0, 3600.0, dist));
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(mix(vec3(1.25, 1.22, 1.15), vec3(0.72, 0.78, 0.92), smoothstep(0.6, 0.8, n)), a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    const mesh = new Mesh(new CircleGeometry(4200, 64).rotateX(-Math.PI / 2), material);
+    mesh.position.y = CLOUD_Y - CLOUD_HALF;
+    mesh.renderOrder = 150;
+    return mesh;
+  }
+
+  /** 相机处于云层内部的程度（0..1），用于白雾与闪白。 */
+  static density(y: number) {
+    const d = (y - CLOUD_Y) / CLOUD_HALF;
+    return Math.exp(-d * d * 1.3);
+  }
+
+  update(time: number, camera: Vector3, high: boolean) {
+    // 塔顶高度也铺一层较低的云海；只在 High 档，且低于云层时完全不画
+    const deck = high ? 1 : this.tier.ibl ? smoothstep(222, 288, camera.y) : 0;
+    this.above.mesh.visible = high;
+    this.sea.visible = deck > 0;
+    this.shared.uSolid.value = deck;
+    this.sea.position.y = high ? SEA_BASE : DECK_SEA_BASE;
+    // 不透明时在天空之前画，被它遮住的天空不着色；半透明时必须在天空之后
+    this.sea.renderOrder = high ? 50 : 140;
+    (this.sea.material as ShaderMaterial).transparent = !high;
+    this.sheet.visible = this.below.mesh.visible = !high;
+    this.sea.position.x = camera.x;
+    this.sea.position.z = camera.z;
+    (high ? this.above : this.below).update(camera, this.tier.puffs);
+    this.shared.uWarm.value = +high;
+    this.shared.uTime.value = time;
+    this.shared.uHead.value.copy(camera);
+    this.shared.uWhite.value = smoothstep(0, 0.8, Clouds.density(camera.y));
+  }
+}
