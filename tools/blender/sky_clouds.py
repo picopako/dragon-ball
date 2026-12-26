@@ -61,14 +61,14 @@ def sea():
             for k in range(15):
                 t = k / 14
                 a, d = turn + PI * arm + spin * t * 5.6, (56 + 158 * t) * size
-                big.append(((cx * SPAN + d * math.cos(a)) % SPAN, (cy * SPAN + d * math.sin(a)) % SPAN, 24 - 34 * t, (43 - 13 * t) * size))
+                big.append(((cx * SPAN + d * math.cos(a)) % SPAN, (cy * SPAN + d * math.sin(a)) % SPAN, 30 - 36 * t, (41 - 14 * t) * size))
     for _ in range(4000):
         if len(big) == 175:
             break
         p, r = rng.random(2) * SPAN, rng.uniform(30, 62)
         d = np.array([np.hypot(*((p - q[:2] + SPAN / 2) % SPAN - SPAN / 2)) - .86 * (r + q[3]) for q in big])
         if d.min() > 0:
-            big.append((*p, rng.uniform(-26, 2), r))
+            big.append((*p, rng.uniform(-40, -14), r))   # 涡旋以外压低，臂才显得出来
     for x, y, z, r in big:
         ball(x, y, z - r * .3, r, .82)
         for _ in range(22):

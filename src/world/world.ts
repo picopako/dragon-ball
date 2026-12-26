@@ -43,8 +43,6 @@ export class World {
   private readonly down = new Vector3(0, -1, 0);
   private readonly seen: View = { position: new Vector3(), forward: new Vector3(), halfAngle: 0 };
   private seenReach = 0;
-  /** 环绕碗体的筋斗云带，只在云上区域出现。 */
-  private readonly ribbon: Group;
   private shadowDirty = true;
 
   constructor(scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, materials: Materials, private readonly tier: Tier, maps: CloudMaps) {
@@ -65,11 +63,7 @@ export class World {
     this.upa = new Actor(models.upa, 1.5, 2).place(a.upa.position, a.upa.heading);
     this.kami = new Actor(models.kami, 2.2, 4).place(a.kami.position, a.kami.heading);
 
-    this.ribbon = models.ribbon;
-    this.ribbon.position.y = LOOKOUT_Y;
-    const cream = new MeshLambertMaterial({ vertexColors: true, emissive: '#ffbf5e', emissiveIntensity: 0.2 });
-    this.ribbon.traverse((o) => { if (o instanceof Mesh) o.material = cream; });
-    this.outdoors.add(this.ribbon, lookout.root, lookout.far!, tower.root, sanctuary.root, this.clouds.group, this.pole(),
+    this.outdoors.add(lookout.root, lookout.far!, tower.root, sanctuary.root, this.clouds.group, this.pole(),
       this.korin.root, this.upa.root, this.kami.root);
     scene.add(this.outdoors, timechamber.root);
     this.outdoors.add(lightSpill(a.portal));
@@ -205,7 +199,7 @@ export class World {
     // 云海把世界分成上下两半：在白雾最浓时切换，另一半不提交绘制
     const above = this.region === 'lookout';
     const { lookout, tower, sanctuary } = this.stages;
-    lookout.root.visible = this.ribbon.visible = above;
+    lookout.root.visible = above;
     lookout.far!.visible = !above;
     tower.root.visible = sanctuary.root.visible = !above;
 

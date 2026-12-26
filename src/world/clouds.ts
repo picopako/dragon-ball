@@ -1,5 +1,5 @@
 import {
-  BufferGeometry, CircleGeometry, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedBufferGeometry,
+  BufferGeometry, CatmullRomCurve3, CircleGeometry, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedBufferGeometry,
   InstancedInterleavedBuffer, InterleavedBufferAttribute, Mesh, PlaneGeometry, ShaderMaterial, Vector3,
 } from 'three';
 import { CLOUD_HALF, CLOUD_Y, LOOKOUT_Y, SUN_DIR } from '../core/config';
@@ -48,7 +48,13 @@ function polarGrid(rings: number, segments: number, inner: number, outer: number
   return g;
 }
 
-interface Puff { x: number; y: number; z: number; size: number; cell: number; alpha: number; /** 1 = 只在塔顶高度附近出现 */ high: number }
+/** 环绕碗体的筋斗云带（概念图 03）：从正前方向左量的角度°、离中心距离、相对平台的高度、粗细（米）。左前沿起，绕过碗身，翻上正前沿。 */
+const RIBBON = [
+  [58, 60, 0.6, 1.3], [61, 65, -0.5, 2.2], [59, 69, -3, 3.2], [52, 71, -6.5, 4.0], [43, 71, -9.5, 4.5], [33, 70, -11, 4.6],
+  [23, 69, -10.5, 4.4], [15, 68.5, -8, 4.0], [10, 67.5, -4.5, 3.4], [8, 65.5, -0.5, 2.8], [10, 62.5, 2.2, 2.1], [14, 59.5, 2.8, 1.3],
+] as const;
+
+interface Puff { x: number; y: number; z: number; size: number; cell: number; alpha: number; /** 1 = 只在塔顶高度附近出现 */ high: number; /** 1 = 筋斗云带：偏金色，离得近也不淡出 */ gold?: number }
 
 /** 一组朝向镜头的积云面片：六向光照贴图按太阳方向混合，远处先画。 */
 class PuffField {
@@ -58,7 +64,8 @@ class PuffField {
   private readonly last = new Vector3(Infinity, 0, 0);
   private lastCount = -1;
 
-  constructor(private readonly puffs: Puff[], material: ShaderMaterial) {
+  /** @param fixed 排在最前的几朵不随档位减少 */
+  constructor(private readonly puffs: Puff[], material: ShaderMaterial, private readonly fixed = 0) {
     const g = new InstancedBufferGeometry();
     const quad = new PlaneGeometry(1, 1);
     g.setAttribute('position', quad.attributes.position);
@@ -74,13 +81,13 @@ class PuffField {
 
   /** 只在镜头移动较多时重新排序；数量按档位截取，前面的是最重要的几朵。 */
   update(camera: Vector3, share: number) {
-    const count = Math.ceil(this.puffs.length * share);
+    const count = this.fixed + Math.ceil((this.puffs.length - this.fixed) * share);
     if (count === this.lastCount && this.last.distanceToSquared(camera) < 9) return;
     this.last.copy(camera);
     this.lastCount = count;
     const d2 = (p: Puff) => (p.x - camera.x) ** 2 + (p.y - camera.y) ** 2 + (p.z - camera.z) ** 2;
     this.puffs.slice(0, count).sort((a, b) => d2(b) - d2(a)).forEach((p, i) => {
-      this.data.set([p.x, p.y, p.z, p.size, p.cell, p.alpha, p.high, 0], i * 8);
+      this.data.set([p.x, p.y, p.z, p.size, p.cell, p.alpha, p.high, p.gold ?? 0], i * 8);
     });
     this.buffer.needsUpdate = true;
     this.mesh.geometry.instanceCount = count;
@@ -99,6 +106,8 @@ export class Clouds {
   private readonly sheet: Mesh;
   private readonly above: PuffField;
   private readonly below: PuffField;
+  /** 只在有墨线的档位绘制：盖住云带背后的墨线，见 post.ts。 */
+  private readonly mask: PuffField | null;
   private readonly shared;
 
   constructor(maps: CloudMaps, private readonly tier: Tier) {
@@ -115,8 +124,14 @@ export class Clouds {
     this.sea = this.makeSea();
     this.sheet = this.makeSheet();
     const material = this.puffMaterial();
-    this.above = new PuffField(this.scatterAbove(270), material);
+    const ribbon = this.ribbon();
+    this.above = new PuffField([...ribbon, ...this.scatterAbove(270)], material, ribbon.length);
     this.below = new PuffField(this.scatterBelow(140), material);
+    this.mask = tier.post && tier.ink ? new PuffField(ribbon, this.maskMaterial(material)) : null;
+    if (this.mask) {
+      this.mask.mesh.renderOrder = 900; // 所有半透明物体之后，不影响它们的深度测试
+      this.group.add(this.mask.mesh);
+    }
     this.group.add(this.sea, this.sheet, this.above.mesh, this.below.mesh);
   }
 
@@ -135,7 +150,7 @@ export class Clouds {
           vec2 drift = vec2(uTime * 1.1, uTime * 0.45);
           float near = textureLod(uSea, (w.xz + drift) / 900.0, lod).r;
           float wide = textureLod(uSea, (w.xz + drift) / 3100.0 + 0.37, 5.0).r;
-          w.y += (near * mix(64.0, 40.0, uWarm) * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0) * mix(0.3, 1.0, uWarm); // 塔下那层压平，否则俯看像雪山
+          w.y += (near * mix(64.0, 50.0, uWarm) * (1.0 - 0.35 * smoothstep(900.0, 3800.0, dist)) + wide * 120.0) * mix(0.3, 1.0, uWarm); // 塔下那层压平，否则俯看像雪山
           // 镜头附近压低云面，贴着云飞时不会钻进网格里
           w.y = min(w.y, uHead.y - 9.0 + dist * 0.16);
           vPos = w.xyz;
@@ -171,7 +186,7 @@ export class Clouds {
           light *= mix(1.0, mix(0.42, 1.0, smoothstep(0.72, 1.25, length(fall))), uWarm);
           vec3 col = cloudColor(light, 0.25 + 0.5 * wide.r) * mix(0.84, 1.0, smoothstep(0.1, 0.6, open));
           col *= mix(vec3(0.97, 0.98, 1.0), vec3(1.04, 0.94, 0.74), uWarm); // 云上午后暖光（概念图 03 的奶油金），塔顶偏白
-          col *= mix(vec3(1.0), vec3(0.80, 0.77, 0.86), gap * (1.0 - 0.6 * smoothstep(700.0, 2600.0, dist)));
+          col *= mix(vec3(1.0), vec3(0.72, 0.71, 0.88), gap * (1.0 - 0.6 * smoothstep(700.0, 2600.0, dist)));
           // 逆光看去，薄的云顶透出金边
           float back = pow(max(dot(view, normalize(uSun * vec3(1.0, 0.35, 1.0))), 0.0), 3.0);
           col += vec3(0.95, 0.66, 0.34) * back * smoothstep(0.45, 0.85, near.r) * (1.0 - near.g) * 0.5;
@@ -203,8 +218,9 @@ export class Clouds {
         uniform float uTime;
         varying vec2 vUv, vCellUv;
         varying vec3 vSun, vWorld;
-        varying float vAlpha, vFlip;
+        varying float vAlpha, vFlip, vGold;
         void main() {
+          vGold = aLook.w;
           vec3 c = aPlace.xyz;
           c.xz += vec2(sin(uTime * 0.013 + c.x), cos(uTime * 0.011 + c.z)) * aPlace.w * 0.05;
           vec3 f = normalize(uHead - c);
@@ -228,12 +244,12 @@ export class Clouds {
         uniform float uWhite, uWarm;
         varying vec2 vUv, vCellUv;
         varying vec3 vSun, vWorld;
-        varying float vAlpha, vFlip;
+        varying float vAlpha, vFlip, vGold;
         ${PALETTE}
         void main() {
           vec4 a = texture2D(uA, vCellUv);
           float dist = distance(vWorld, uHead);
-          float alpha = a.a * vAlpha * smoothstep(22.0, 110.0, dist) * (1.0 - uWhite * 0.9);
+          float alpha = a.a * vAlpha * smoothstep(mix(22.0, 5.0, vGold), mix(110.0, 16.0, vGold), dist) * (1.0 - uWhite * 0.9);
           if (alpha < 0.004) discard;
           vec3 b = texture2D(uB, vCellUv).rgb;
           float side = (vSun.x > 0.0) == (vFlip < 0.5) ? a.r : a.g;
@@ -253,11 +269,44 @@ export class Clouds {
           float back = pow(max(-vSun.z, 0.0), 1.5) + 0.35 * side * k.x;
           col += vec3(1.25, 0.98, 0.66) * back * (1.0 - smoothstep(0.25, 0.95, a.a)) * 0.75;
           col = mix(col, uWarm > 0.5 ? vec3(0.95, 0.86, 0.74) : HAZE * 1.12, smoothstep(900.0, 4200.0, dist) * 0.55);
+          col = mix(col, (col * 1.06 + 0.10) * vec3(1.16, 0.95, 0.54), vGold);
           gl_FragColor = vec4(col, alpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
     });
+  }
+
+  private maskMaterial(puff: ShaderMaterial) {
+    return new ShaderMaterial({
+      transparent: true,
+      colorWrite: false,
+      uniforms: this.shared,
+      vertexShader: puff.vertexShader,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uA;
+        varying vec2 vCellUv;
+        void main() {
+          if (texture2D(uA, vCellUv).a < 0.45) discard;
+          gl_FragDepth = 0.0;
+        }`,
+    });
+  }
+
+  /** 云带：主团沿曲线排成一条，粗细随机起伏；外侧再散一圈小团，把轮廓打碎。 */
+  private ribbon() {
+    const rnd = seeded(41), puffs: Puff[] = [], steps = 64;
+    const curve = new CatmullRomCurve3(RIBBON.map(([a, d, y]) => new Vector3(-Math.sin((a * Math.PI) / 180) * d, LOOKOUT_Y + y, Math.cos((a * Math.PI) / 180) * d)));
+    const add = (p: Vector3, size: number, alpha: number) => puffs.push({ x: p.x, y: p.y - size * 0.3, z: p.z, size, cell: Math.floor(rnd() * 16), alpha, high: 0, gold: 1 });
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps, k = Math.min(Math.floor(u * (RIBBON.length - 1)), RIBBON.length - 2), f = u * (RIBBON.length - 1) - k;
+      const p = curve.getPoint(u), wide = (RIBBON[k][3] * (1 - f) + RIBBON[k + 1][3] * f) * (0.8 + rnd() * 0.6);
+      const off = (r: number) => p.clone().add(new Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(2 * r));
+      add(off(wide * 0.12), wide * 2.0, 1);
+      add(off(wide * 0.55), wide * (0.7 + rnd() * 0.6), 0.95);
+      if (i % 3 === 0) add(off(wide * 0.95), wide * (0.4 + rnd() * 0.4), 0.7);
+    }
+    return puffs;
   }
 
   /** 云上：天际云墙、中景云垛、碗底附近的几缕薄云。交错排列，低档截取前若干朵时三类都有。 */
@@ -338,6 +387,10 @@ export class Clouds {
     // 塔顶高度也铺一层较低的云海；只在 High 档，且低于云层时完全不画
     const deck = high ? 1 : this.tier.ibl ? smoothstep(222, 288, camera.y) : 0;
     this.above.mesh.visible = high;
+    if (this.mask) {
+      this.mask.mesh.visible = high;
+      if (high) this.mask.update(camera, 1);
+    }
     this.sea.visible = deck > 0;
     this.shared.uSolid.value = deck;
     this.sea.position.y = high ? SEA_BASE : DECK_SEA_BASE;

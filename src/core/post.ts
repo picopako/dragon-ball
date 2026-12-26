@@ -78,10 +78,13 @@ export class Post {
           #ifdef INK
           float c = inv(vec2(0.0)), z = 1.0 / c;
           float w = clamp(26.0 / z, 0.75, 1.35);
-          float a = inv(vec2(w, 0.0)) + inv(vec2(-w, 0.0)) - 2.0 * c, b = inv(vec2(0.0, w)) + inv(vec2(0.0, -w)) - 2.0 * c;
+          float e = inv(vec2(w, 0.0)), f = inv(vec2(-w, 0.0)), g = inv(vec2(0.0, w)), h = inv(vec2(0.0, -w));
+          float a = e + f - 2.0 * c, b = g + h - 2.0 * c;
           // 只取负值：线画在前景物体的边缘内侧，不会在后方物体上再描一道
           float edge = max(max(-a, -b), 0.35 * max(a, b)) / c;
           float ink = smoothstep(0.006, 0.05, edge) * uInk * (1.0 - smoothstep(170.0, 420.0, z));
+          // 云带把深度写成 0 当作标记：半透明的云后面不该透出墨线
+          ink *= step(max(max(e, f), max(g, max(h, c))), 0.99 / uRange.x);
           col = mix(col, col * vec3(0.30, 0.22, 0.20), ink * 0.72);
           #endif
           #ifdef BLOOM

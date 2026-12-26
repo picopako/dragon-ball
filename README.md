@@ -88,8 +88,8 @@ npm run regress    # High ÷ 画质全关的倍率，日常回归用
 | --- | --- |
 | CPU | 4 ms，其中游戏逻辑 1.5 ms |
 | GPU | 8 ms |
-| draw call | 140（基准实测峰值 128；头显升空 114） |
-| 三角面 | 90 万（基准峰值 84.6 万；头显升空 80.5 万） |
+| draw call | 140（基准实测峰值 128；头显升空 112） |
+| 三角面 | 90 万（基准峰值 85.1 万；头显升空 78.2 万） |
 | 纹理显存（含阴影贴图） | 112 MB（实测 109.7 MB） |
 | 全屏后处理 | 网页 High 1 个，其余 0 个 |
 
@@ -139,7 +139,7 @@ npm run models -- lookout tower     # 只重建指定模块
 | `sanctuary.py` | `sanctuary.glb` | 圣地草原、树林、帐篷、远山 |
 | `characters.py`、`figure.py` | `korin` `goku` `upa` `kami` `.glb` | 四个角色与造型工具 |
 | `wares.py` | （供其他脚本调用） | 室内近景陈设：器皿、木架、石块墙 |
-| `nimbus.py` | `nimbus.glb`、`ribbon.glb` | 筋斗云、环绕碗体的云带 |
+| `nimbus.py` | `nimbus.glb` | 筋斗云 |
 | `materials.py`、`textures.py` | `materials.glb` | 全部材质贴图与叶片图集，numpy 程序化生成 |
 | `sky_clouds.py` | `puff_a.webp` `puff_b.webp` `sea.webp` | 体积云光照面片与云海高度、阴影 |
 | `foliage.py` | （供其他脚本调用） | 棕榈、灌木、树、柏树等植被 |
