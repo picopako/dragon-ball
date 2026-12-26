@@ -48,7 +48,7 @@ npm run regress    # High ÷ 画质全关的倍率，日常回归用
 
 ## 操作
 
-推荐桌面端键鼠。点击「筋斗云！」开始，鼠标会被锁定，按 Esc 释放，点击画面恢复。
+推荐桌面端键鼠。点击「筋斗云！」开始，鼠标会被锁定，按 `Esc` 释放并打开暂停面板，点「继续」或面板以外恢复。
 
 | 阶段 | 视角 | 操作 |
 | --- | --- | --- |
@@ -61,7 +61,8 @@ npm run regress    # High ÷ 画质全关的倍率，日常回归用
 - 跳出栏杆也没关系，筋斗云会接住你。
 - `P` 显示或隐藏统计面板：FPS、帧时间、P95、CPU / GPU、draw call、三角面、画质与降档级数。
 - 触屏设备左半屏拖动行走，右半屏拖动转视角，右下角为功能按钮。
-- 标题页可选画质；`?quality=auto|high|medium|low` 临时指定，`?stats` 直接打开统计面板。
+- 标题页和暂停面板都可选画质，暂停面板还显示当前实际档位；游戏中更换需刷新，会回到开场。掉帧时自动降档，并提示「已降档 High → Medium」。
+- `?quality=auto|high|medium|low` 临时指定，`?stats` 直接打开统计面板。
 
 ### 全空间（PICO / WebXR）
 
@@ -87,8 +88,8 @@ npm run regress    # High ÷ 画质全关的倍率，日常回归用
 | --- | --- |
 | CPU | 4 ms，其中游戏逻辑 1.5 ms |
 | GPU | 8 ms |
-| draw call | 140（基准实测峰值 128；头显升空 112） |
-| 三角面 | 90 万（基准峰值 83.5 万；头显升空 76.6 万） |
+| draw call | 140（基准实测峰值 128；头显升空 114） |
+| 三角面 | 90 万（基准峰值 84.6 万；头显升空 80.5 万） |
 | 纹理显存（含阴影贴图） | 112 MB（实测 109.7 MB） |
 | 全屏后处理 | 网页 High 1 个，其余 0 个 |
 
@@ -138,7 +139,7 @@ npm run models -- lookout tower     # 只重建指定模块
 | `sanctuary.py` | `sanctuary.glb` | 圣地草原、树林、帐篷、远山 |
 | `characters.py`、`figure.py` | `korin` `goku` `upa` `kami` `.glb` | 四个角色与造型工具 |
 | `wares.py` | （供其他脚本调用） | 室内近景陈设：器皿、木架、石块墙 |
-| `nimbus.py` | `nimbus.glb` | 筋斗云 |
+| `nimbus.py` | `nimbus.glb`、`ribbon.glb` | 筋斗云、环绕碗体的云带 |
 | `materials.py`、`textures.py` | `materials.glb` | 全部材质贴图与叶片图集，numpy 程序化生成 |
 | `sky_clouds.py` | `puff_a.webp` `puff_b.webp` `sea.webp` | 体积云光照面片与云海高度、阴影 |
 | `foliage.py` | （供其他脚本调用） | 棕榈、灌木、树、柏树等植被 |
