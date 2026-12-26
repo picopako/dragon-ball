@@ -68,7 +68,7 @@ export class Immersive {
   /** 字幕位于视线下方 1.75 m，水平归零平滑跟随，不糊脸也不倾斜。 */
   private readonly caption = new Slate(1024, 300, 1.18, new Vector3(0, -0.50, -1.75));
   private readonly status = new Slate(1024, 108, 1.05, new Vector3(0, 0.48, -1.75));
-  private readonly stats = new Slate(640, 392, 0.62, new Vector3(-0.46, 0.44, -1.6));
+  private readonly stats = new Slate(640, 480, 0.62, new Vector3(-0.46, 0.44, -1.6));
   private readonly facing = new Quaternion();
   private readonly targetFacing = new Quaternion();
   private readonly euler = new Euler(0, 0, 0, 'YXZ');
@@ -135,10 +135,17 @@ export class Immersive {
       quality: quality.now,
       onAvailable: (btn) => hud.xrAvailable(btn),
       watch: (_, apply) => new Governor([
-        () => { quality.thin(); apply.foveation(Math.max(0.8, quality.now.foveation)); },
-        () => { quality.thin(); apply.foveation(1); },
-        () => apply.frameRate(72),
-      ], engine.downgraded(true)),
+        ...quality.below.map((name) => () => {
+          const message = engine.drop(name);
+          apply.foveation(name === 'low' ? 1 : Math.max(0.8, quality.now.foveation));
+          return message + (quality.remember(name) ? '。分辨率下次进入时降低' : '');
+        }),
+        // 到底就停：不降刷新率，如实告诉玩家
+        () => {
+          apply.foveation(1);
+          return '已到最低画质，不会再降';
+        },
+      ], (message) => engine.onDowngrade(message)),
       dismiss: () => true,
       enter: () => {
         scene.add(this.overlay);
@@ -157,6 +164,7 @@ export class Immersive {
         hud.setImmersive(false);
         this.release();
         engine.perf.reset();
+        quality.settleScale();
         onLeave();
         setTimeout(() => engine.resize());
       },
@@ -285,9 +293,6 @@ export class Immersive {
     return this.state.governor?.level ?? 0;
   }
 
-  get tierLabel() {
-    return this.engine.quality.now.label;
-  }
 }
 
 function paintCaption(g: CanvasRenderingContext2D, { who, line, more }: Caption) {
@@ -345,7 +350,7 @@ function paintStatus(g: CanvasRenderingContext2D, text: string) {
 
 function paintStats(g: CanvasRenderingContext2D, text: string) {
   g.fillStyle = 'rgba(10, 22, 46, 0.82)';
-  g.fillRect(0, 0, 640, 392);
+  g.fillRect(0, 0, 640, 480);
   g.fillStyle = '#fff8e8';
   g.font = '30px ui-monospace, monospace';
   g.textBaseline = 'top';

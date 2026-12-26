@@ -2,7 +2,7 @@ import { PCFShadowMap, PerspectiveCamera, Scene, WebGLRenderer, type Camera } fr
 import './shadows';
 import { Perf } from './perf';
 import { EXPOSURE, Post, TONE_MAPPING } from './post';
-import { BUDGET, Governor, type Quality, type TierName } from './quality';
+import { BUDGET, Governor, TIERS, type Quality, type TierName } from './quality';
 
 /** 渲染器与主循环。High 档多一个全屏 pass；其余档位与头显内在材质着色器里完成色调映射。 */
 export class Engine {
@@ -17,8 +17,10 @@ export class Engine {
   /** 头显内的帧间隔交给 XR 自己的降档器。 */
   onXRFrame: (ms: number, busy: boolean) => void = () => undefined;
 
-  /** 自动降档之后调用，before 为降档前相当于哪一档。 */
-  onDowngrade: (before: TierName, after: TierName) => void = () => undefined;
+  /** 自动降档之后调用，message 如实说明改了什么。 */
+  onDowngrade: (message: string) => void = () => undefined;
+  /** 画面内容换档：参数已写入 quality.now，由它把材质、阴影与环境光真正切换过去。 */
+  onRestyle: () => void = () => undefined;
 
   constructor(canvas: HTMLCanvasElement, readonly quality: Quality) {
     this.renderer = new WebGLRenderer({ canvas, antialias: quality.now.msaa && !(quality.now.post), powerPreference: 'high-performance', alpha: false });
@@ -29,20 +31,24 @@ export class Engine {
     this.renderer.shadowMap.autoUpdate = false; // 场景静态，只在切换区域时重绘阴影
     this.perf = new Perf(this.renderer);
     this.post = quality.now.post ? new Post(this.renderer, quality.now) : null;
-    const shrink = (k: number) => () => { quality.now.dpr = Math.max(0.6, Math.min(devicePixelRatio, quality.now.dpr) * k); this.resize(); };
-    this.governor = new Governor([shrink(0.85), () => quality.thin(), shrink(0.85), () => quality.thin(), shrink(0.8)], this.downgraded(false));
+    const dpr = Math.min(devicePixelRatio, quality.now.dpr);
+    const shrink = (k: number) => () => {
+      quality.now.dpr = Math.max(0.6, Math.min(devicePixelRatio, quality.now.dpr) * k);
+      this.resize();
+      return `画面跟不上，已把清晰度降到 ${Math.round((quality.now.dpr / dpr) * 100)}%`;
+    };
+    const drops = quality.below.map((name) => () => this.drop(name));
+    this.governor = new Governor([shrink(0.85), ...drops.flatMap((d) => [d, shrink(0.85)])], (m) => this.onDowngrade(m));
     this.resize();
     addEventListener('resize', () => this.resize());
   }
 
-  /** 生成降档回调：记住上一次相当于哪一档，用来说明「从哪档到哪档」。 */
-  downgraded(immersive: boolean) {
-    let before = this.quality.actual(immersive);
-    return () => {
-      const after = this.quality.actual(immersive);
-      this.onDowngrade(before, after);
-      before = after;
-    };
+  /** 画面内容降到某一档，返回给玩家看的说明。 */
+  drop(name: TierName) {
+    this.quality.content(name);
+    this.onRestyle();
+    const { shadow, surface } = TIERS[name];
+    return `画面跟不上，已关闭环境光${shadow ? '、缩小阴影' : '和阴影'}${surface ? '' : '，换用简化材质'}，并减少积云与远景`;
   }
 
   resize() {

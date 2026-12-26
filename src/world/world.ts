@@ -45,7 +45,7 @@ export class World {
   private seenReach = 0;
   private shadowDirty = true;
 
-  constructor(scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, materials: Materials, private readonly tier: Tier, maps: CloudMaps) {
+  constructor(private readonly scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, private readonly materials: Materials, private readonly tier: Tier, maps: CloudMaps) {
     this.stages = {
       lookout: buildStage(models.lookout, new Vector3(0, LOOKOUT_Y, 0), materials),
       tower: buildStage(models.tower, new Vector3(), materials),
@@ -53,6 +53,7 @@ export class World {
       timechamber: buildStage(models.timechamber, VOID_ORIGIN, materials),
     };
     const { lookout, tower, sanctuary, timechamber } = this.stages;
+    if (!tier.surface) lookout.simplify();
     this.anchors = Object.assign({}, ...Object.values(this.stages).map((s) => s.anchors));
     this.colliders = [lookout, tower, sanctuary, timechamber].map((s) => s.collider);
     this.clouds = new Clouds(maps, tier);
@@ -117,6 +118,14 @@ export class World {
       group.add(cap);
     }
     return group;
+  }
+
+  /** 降档后按 tier 的新参数切换环境光、阴影、材质与低模。会触发着色器重编译，须在白闪遮住画面时调用。 */
+  restyle() {
+    this.sky.restyle(this.tier.shadow, this.tier.ibl);
+    this.materials.restyle(this.scene);
+    if (!this.tier.surface) this.stages.lookout.simplify();
+    this.setRegion(this.region, true);
   }
 
   /** 阴影贴图占用的显存。 */

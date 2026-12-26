@@ -28,7 +28,7 @@ export class Sky {
   private readonly dome: Mesh<SphereGeometry, ShaderMaterial>;
 
   /** @param ibl 是否用天空环境贴图给所有材质补光（High 档） */
-  constructor(private readonly scene: Scene, private readonly renderer: WebGLRenderer, shadowSize: number, noise: Texture, private readonly ibl: boolean) {
+  constructor(private readonly scene: Scene, private readonly renderer: WebGLRenderer, shadowSize: number, noise: Texture, private ibl: boolean) {
     const material = new ShaderMaterial({
       side: BackSide,
       depthWrite: false,
@@ -76,6 +76,17 @@ export class Sky {
     this.sun.shadow.normalBias = 0.06;
     this.environment = this.bakeEnvironment();
     if (ibl) scene.environment = this.environment;
+  }
+
+  /** 降档：关掉天光补光，缩小或关掉阴影。阴影贴图由下一次 redrawShadow 重画。 */
+  restyle(shadowSize: number, ibl: boolean) {
+    this.ibl = ibl;
+    this.scene.environment = ibl ? this.environment : null;
+    const { shadow } = this.sun;
+    this.sun.castShadow = this.renderer.shadowMap.enabled = shadowSize > 0;
+    shadow.mapSize.setScalar(shadowSize || 1);
+    shadow.map?.dispose();
+    shadow.map = null;
   }
 
   /** 用天空本身生成环境贴图，让金色金属有东西可反射。 */

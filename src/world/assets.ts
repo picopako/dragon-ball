@@ -25,6 +25,8 @@ export interface Stage {
   /** 整座建筑的远景替身（可选）。 */
   far: Mesh | null;
   fields: InstanceField[];
+  /** 换上低模（顶点色材质那一档用）。只有整块网格需要，实例化物件靠距离切换。 */
+  simplify(): void;
   collider: Octree;
   anchors: Record<string, Anchor>;
 }
@@ -60,6 +62,37 @@ export class Materials {
   dress(model: Object3D) {
     model.traverse((o) => { if (o instanceof Mesh) o.material = this.get(o.material as MeshStandardMaterial); });
     return model;
+  }
+
+  /**
+   * 降档：按当前档位参数重做材质，并把场景里正在用的旧材质换掉。
+   * 环境光与阴影开关会改变着色器，所以没换的材质也要重新编译。
+   */
+  restyle(scene: Object3D) {
+    const swap = new Map<Material, Material>();
+    for (const [name, old] of this.table) {
+      if (['glow', 'crystal', 'toon', 'leaf'].includes(name)) continue; // 这几种不分档
+      const source = this.library.get(name) ?? ({ name } as MeshStandardMaterial);
+      const next = this.make(source);
+      next.name = name;
+      this.table.set(name, next);
+      swap.set(old, next);
+    }
+    scene.traverse((o) => {
+      if (!(o instanceof Mesh)) return;
+      const old = o.material as Material;
+      let next = swap.get(old);
+      const fresh = this.table.get(old.name);
+      if (!next && fresh && !['glow', 'crystal', 'toon', 'leaf'].includes(old.name) && old !== fresh) {
+        // 时间屋的半透明地面是单独复制的一份，保留它的透明设置
+        next = fresh.clone();
+        Object.assign(next, { transparent: old.transparent, opacity: old.opacity });
+      }
+      if (next) {
+        o.material = next;
+        old.dispose();
+      } else old.needsUpdate = true;
+    });
   }
 
   get(source: MeshStandardMaterial): Material {
@@ -196,6 +229,7 @@ export function buildStage(source: Group, position: Vector3, materials: Material
 
   const root = new Group();
   const fields: InstanceField[] = [];
+  const simpler: [Mesh, BufferGeometry][] = [];
   for (const [geometry, meshes] of buckets) {
     const name = baseName(meshes[0]);
     const material = materials.get(meshes[0].material as MeshStandardMaterial);
@@ -212,6 +246,8 @@ export function buildStage(source: Group, position: Vector3, materials: Material
       fields.push(field);
     } else {
       const mesh = place(meshes[0], material);
+      const low = lods.get(name);
+      if (low) simpler.push([mesh, low.geometry]);
       mesh.castShadow = lit;
       mesh.receiveShadow = lit;
       root.add(mesh);
@@ -224,7 +260,8 @@ export function buildStage(source: Group, position: Vector3, materials: Material
     o.updateMatrixWorld(true);
     o.matrixWorldAutoUpdate = false; // 静态内容不再逐帧重算矩阵
   }
-  return { root, far, fields, collider, anchors };
+  const simplify = () => { for (const [mesh, low] of simpler) mesh.geometry = low; };
+  return { root, far, fields, simplify, collider, anchors };
 }
 
 function place(mesh: Mesh, material: Material) {

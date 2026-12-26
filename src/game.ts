@@ -76,7 +76,7 @@ export class Game {
   menu(on: boolean) {
     if (on && (this.mode === 'title' || this.immersive)) return;
     const { quality, level } = this.engine;
-    const status = level ? `当前实际：${quality.describe()}，已自动降 ${level} 级；阴影与材质仍为 ${quality.now.label}` : `当前实际：${quality.describe()}，未降档`;
+    const status = `当前实际：${quality.describe()}，${level ? `已自动降 ${level} 级` : '未降档'}`;
     this.input.reset();
     this.hud.pause(on, status);
     if (on) document.exitPointerLock?.(); // 菜单里要用鼠标
@@ -152,7 +152,7 @@ export class Game {
     }
   }
 
-  /** 全空间舒适瞬移：短白闪后落脚目标地面，并做碰撞推离检查。 */
+  /** 全空间瞬移：短白闪后落在目标处，下一帧由碰撞检测确认站稳。 */
   teleportTo(point: Vector3) {
     if (this.mode !== 'walk' || this.flash) return;
     const dest = point.clone();
@@ -187,6 +187,12 @@ export class Game {
       this.engine.setNear(0.4);
       this.hud.toast('筋斗云会沿卡林塔自动上升，抓稳了！', 5);
     });
+  }
+
+  /** 降档换材质会重编译着色器，借短白闪遮住那一下停顿。正在传送时直接切换，画面本来就是白的。 */
+  restyle() {
+    if (this.flash) this.world.restyle();
+    else this.flash = { level: 0.3, rising: true, action: () => this.world.restyle() };
   }
 
   private whiteout(action: () => void) {

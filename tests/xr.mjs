@@ -323,11 +323,64 @@ try {
   const gazeMenuOpened = await wait(() => window.__game.xr.state.menu === true, 3000);
   check('注视右下角徽记 1 秒打开控制面', gazeMenuOpened);
 
-  // 7. 退出全空间恢复桌面键鼠模式
+  // 7. 头显降档：持续喂迟到的帧，参数必须真的变，刷新率与分辨率不许动，到底后停住
+  const fall = await run(async () => {
+    const { xr, engine, world } = window.__game, { quality, renderer } = engine, gl = renderer.getContext();
+    const session = renderer.xr.getSession(), steps = [], real = engine.onXRFrame;
+    engine.onXRFrame = () => {};
+    const hall = () => { let g = 0; world.outdoors.traverse((o) => { if (o.name === 'lookout_plaster') g = o.geometry.index.count / 3; }); return g; };
+    const used = () => { let map = false; world.outdoors.traverse((o) => { if (o.name === 'lookout_plaster') map = !!o.material.map; }); return map; };
+    const snap = () => ({
+      label: quality.describe(true), tier: quality.actual(true), hz: session.frameRate, scale: quality.now.scale,
+      shadow: renderer.shadowMap.enabled ? world.sky.sun.shadow.mapSize.x : 0, light: !!engine.scene.environment, map: used(), hall: hall(),
+      toast: document.querySelector('[data-el=toast]').textContent,
+    });
+    steps.push(snap());
+    for (let k = 0; k < 4; k++) {
+      const was = xr.level;
+      for (let i = 0; i < 1500 && xr.level === was; i++) xr.watch(24, false);
+      if (xr.level === was) break;
+      await new Promise((r) => setTimeout(r, 1600));
+      steps.push(snap());
+    }
+    engine.onXRFrame = real;
+    return { steps, error: gl.getError() };
+  });
+  const [s0, s1, s2, s3] = fall.steps;
+  console.log(fall.steps.map((x) => `      ${JSON.stringify(x)}`).join('\n'));
+  check('降档第 1 级：关环境光、阴影 2048 → 1024', s0.light && !s1.light && s0.shadow === 2048 && s1.shadow === 1024 && s1.map);
+  check('降档第 2 级：关阴影、换简化材质与低模', s2.shadow === 0 && !s2.map && s2.hall < s0.hall * 0.45, `主体 ${s0.hall} → ${s2.hall} 面（单眼）`);
+  check('到底后如实提示并停住', fall.steps.length === 4 && s3.toast.includes('已到最低画质'), s3?.toast);
+  check('降档全程不动刷新率与分辨率', fall.steps.every((x) => x.hz === s0.hz && x.scale === s0.scale), fall.steps.map((x) => `${x.hz} Hz / ${x.scale}`).join('，'));
+  check('分辨率仍是 High 时不显示成 Low', fall.steps.every((x) => x.tier === 'high'), s3.label);
+
+  check('换材质与低模后 WebGL 无错误', fall.error === 0, `getError ${fall.error}`);
+
+  // 8. 退出全空间恢复桌面键鼠模式
   await run(() => { window.__device.quaternion.set(0, 0, 0, 1); });
   await run(() => window.__device.activeSession.end());
   check('退出后恢复网页画面与 2D HUD', await wait(() => !window.__game.xr.active && !document.querySelector('#hud').hidden && window.__game.engine.camera.aspect === 2));
   await pause(400);
+  const next = await run(() => window.__game.engine.quality.now.scale);
+  check('再次进入时才用低一档的分辨率', s0.scale === 0.85 && next === 0.72, `${s0.scale} → ${next}`);
+
+  // 9. 自动画质记住头显里降到的档位；玩家重新选择后忘掉
+  const pico = await browser.newContext({ userAgent: 'Mozilla/5.0 (Linux; Android 14; PICO Space Pro) AppleWebKit/537.36 Chrome/132 Mobile VR Safari/537.36', viewport: { width: 1000, height: 600 }, isMobile: true, hasTouch: true });
+  const auto = await pico.newPage();
+  auto.on('pageerror', (e) => errors.push(e.message));
+  const seen = [];
+  for (const step of ['remember', 'forget', 'done']) {
+    await auto.goto(`${url}?debug`);
+    await auto.waitForFunction(() => window.__game, null, { timeout: 30000 });
+    seen.push(await auto.evaluate((step) => {
+      const { quality, renderer } = window.__game.engine, { tier, now } = quality;
+      if (step === 'remember') quality.remember('low');
+      if (step === 'forget') quality.constructor.save('auto');
+      return { tier, scale: now.scale, msaa: renderer.getContext().getContextAttributes().antialias };
+    }, step));
+  }
+  await pico.close();
+  check('自动画质记住降到的档位，重新选择后恢复', seen.map((x) => x.tier).join() === 'high,low,high' && seen[1].scale === 0.72 && !seen[1].msaa && seen[0].msaa, JSON.stringify(seen));
   check('控制台无错误', errors.length === 0, errors.slice(0, 4).join(' | ').slice(0, 700));
 } catch (error) {
   check(String(error).slice(0, 400), false);

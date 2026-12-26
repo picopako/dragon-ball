@@ -328,8 +328,8 @@ try {
     return { seen, now: document.querySelector('[data-el=pauseNow]').textContent, puffs: quality.now.puffs, reach: quality.now.reach };
   });
   await slow.screenshot({ path: `${shots}22-downgrade.png` });
-  check('降档时提示 High → Medium，再到 Low', fall.seen.includes('已降档 High → Medium') && fall.seen.includes('已降档 Medium → Low'), fall.seen.join(' / '));
-  check('暂停面板显示当前实际档位', fall.now.includes('High → Low'), fall.now);
+  check('降档时逐步如实提示', fall.seen.length === 5 && fall.seen.some((t) => t.includes('缩小阴影')) && fall.seen.some((t) => t.includes('关闭环境光和阴影，换用简化材质')), fall.seen.join(' / '));
+  check('暂停面板显示真实参数，不冒称 Low', fall.now.includes('High（已降：') && fall.now.includes('阴影关') && !fall.now.includes('Low'), fall.now);
   await slow.close();
 
   // 触屏降级
