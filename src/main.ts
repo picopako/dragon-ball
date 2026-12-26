@@ -2,7 +2,7 @@ import { DEBUG, MOBILE } from './core/config';
 import { Bench } from './core/bench';
 import { Engine } from './core/engine';
 import { Input } from './core/input';
-import { Quality } from './core/quality';
+import { Quality, TIERS } from './core/quality';
 import { Game } from './game';
 import { Nimbus } from './player/nimbus';
 import { Hud } from './ui/hud';
@@ -36,6 +36,10 @@ async function boot() {
       url.searchParams.delete('quality');
       location.replace(url);
     });
+    input.onMenu = (opened) => game.menu(opened || !hud.paused);
+    hud.onResume = () => game.menu(false);
+    engine.onDowngrade = (before, after) => hud.toast(before === after
+      ? `画面跟不上，已在 ${TIERS[after].label} 档内降低画质` : `已降档 ${TIERS[before].label} → ${TIERS[after].label}`, 5);
     const params = new URLSearchParams(location.search);
     const bench = params.has('bench') ? new Bench(engine, game, world, params.has('stereo')) : null;
     engine.start((dt, now, frame) => {

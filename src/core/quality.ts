@@ -102,6 +102,27 @@ export class Quality {
     try { localStorage.setItem(KEY, mode); } catch { /* 隐私模式 */ }
   }
 
+  /**
+   * 自动降档后的画面大致相当于哪一档：清晰度、积云与远景距离都不高于某一档时才算到了那一档。
+   * 阴影、材质与抗锯齿在启动时固定，不随降档改变。头显不降分辨率，只比较内容。
+   */
+  actual(immersive = false): TierName {
+    const { now } = this, sharp = (t: Tier) => Math.min(devicePixelRatio, t.dpr) * t.web;
+    const names: TierName[] = ['high', 'medium', 'low'];
+    let found = this.tier;
+    for (const name of names.slice(names.indexOf(this.tier) + 1)) {
+      const t = TIERS[name];
+      if (now.puffs <= t.puffs && now.reach <= t.reach && (immersive || sharp(now) <= sharp(t))) found = name;
+    }
+    return found;
+  }
+
+  /** 如「High」，降档后为「High → Medium」。 */
+  describe(immersive = false) {
+    const after = this.actual(immersive);
+    return after === this.tier ? this.now.label : `${this.now.label} → ${TIERS[after].label}`;
+  }
+
   /** 减少画面内容（积云、远处植被），不影响清晰度。 */
   thin() {
     this.now.puffs = this.now.puffs * 0.6;
@@ -121,7 +142,8 @@ export class Governor {
   private strikes = 0;
   private settle = 180;
 
-  constructor(private readonly steps: readonly (() => void)[]) {}
+  /** @param onStep 每次降档之后调用 */
+  constructor(private readonly steps: readonly (() => void)[], private readonly onStep: () => void = () => undefined) {}
 
   start(hz: number) {
     this.period = 1000 / (hz || BUDGET.hz);
@@ -149,6 +171,7 @@ export class Governor {
     this.count = this.late = 0;
     if (this.strikes < 2) return;
     this.steps[this.level++]();
+    this.onStep();
     this.strikes = 0;
     this.settle = 120;
   }

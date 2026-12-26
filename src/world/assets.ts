@@ -9,7 +9,7 @@ import type { Tier } from '../core/quality';
 import { InstanceField } from './instances';
 
 const FILES = [
-  'materials', 'lookout', 'tower', 'sanctuary', 'timechamber', 'nimbus', 'korin', 'goku', 'upa', 'kami',
+  'materials', 'lookout', 'tower', 'sanctuary', 'timechamber', 'nimbus', 'ribbon', 'korin', 'goku', 'upa', 'kami',
 ] as const;
 export type ModelName = (typeof FILES)[number];
 

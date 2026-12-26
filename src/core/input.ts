@@ -10,7 +10,7 @@ export interface Drive {
   pitch: number;
 }
 
-export type Action = 'interact' | 'nimbus' | 'view' | 'skip' | 'help' | 'stats';
+export type Action = 'interact' | 'nimbus' | 'view' | 'skip' | 'help' | 'stats' | 'menu';
 const ACTIONS: Record<string, Action> = {
   KeyE: 'interact', KeyF: 'nimbus', KeyV: 'view', Enter: 'skip', KeyH: 'help', KeyP: 'stats',
 };
@@ -27,10 +27,16 @@ export class Input {
   private readonly stick = { x: 0, y: 0 };
   private dragging = false;
   private enabled = false;
+  private unlockedAt = 0;
+  /** 按 Esc 或鼠标锁定被解除时调用；opened 为 true 表示一定是要打开菜单。 */
+  onMenu: (opened: boolean) => void = () => undefined;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     addEventListener('keydown', (e) => {
       if (!this.enabled || e.metaKey || e.altKey) return;
+      // 锁定状态下 Esc 由浏览器处理；个别浏览器还会再发一次按键，忽略紧跟着的那次
+      if (e.code === 'Escape' && !e.repeat && performance.now() - this.unlockedAt > 300) this.onMenu(false);
+      if (e.target instanceof Element && e.target.closest('.pause')) return; // 菜单里的按键留给菜单
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
       this.keys.add(e.code);
       const action = ACTIONS[e.code];
@@ -38,7 +44,12 @@ export class Input {
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.reset());
-    document.addEventListener('pointerlockchange', () => { if (!this.locked) this.reset(); });
+    document.addEventListener('pointerlockchange', () => {
+      if (this.locked) return;
+      this.reset();
+      this.unlockedAt = performance.now();
+      this.onMenu(true);
+    });
     canvas.addEventListener('mousedown', () => {
       if (!this.enabled) return;
       this.dragging = true;
@@ -65,13 +76,13 @@ export class Input {
     this.lock();
   }
 
-  private lock() {
+  lock() {
     if (TOUCH || DEBUG || this.locked) return;
     // 部分环境（iframe、刚按过 Esc）会拒绝锁定，此时仍可按住拖拽转动视角
     Promise.resolve(this.canvas.requestPointerLock()).catch(() => undefined);
   }
 
-  private reset() {
+  reset() {
     this.keys.clear();
     this.dragging = false;
     this.stick.x = this.stick.y = 0;

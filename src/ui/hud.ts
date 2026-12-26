@@ -12,9 +12,13 @@ export interface Caption {
 
 type Hint = readonly [key: string, label: string];
 
+const TIER_OPTIONS = '<option value="auto">自动</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>';
+
 /** 所有 DOM 界面：开场、目标、按键提示、对话、穿云白闪。 */
 export class Hud {
   onStart: () => void = () => undefined;
+  /** 关闭暂停面板时调用。 */
+  onResume: () => void = () => undefined;
   private readonly el: Record<string, HTMLElement> = {};
   private readonly done = new Set<ObjectiveId>();
   private hintKey = '';
@@ -33,7 +37,7 @@ export class Hud {
         <button data-el="start" class="start" disabled><span data-el="startLabel">正在召唤筋斗云 0%</span></button>
         <p class="note">${TOUCH ? '建议使用桌面端键鼠体验；当前已切换为触屏简化画质。' : '键鼠操作 · 点击后将锁定鼠标，按 Esc 释放'}</p>
         <label class="tier">画质 <select data-el="tier">
-          <option value="auto">自动</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
+          ${TIER_OPTIONS}
         </select><span data-el="tierNow"></span></label>
       </section>
       <div data-el="xr" class="xr"></div>
@@ -45,10 +49,18 @@ export class Hud {
       <div data-el="talk" class="talk" role="status" aria-live="polite" hidden><b data-el="who"></b><p data-el="line"></p><i data-el="more"></i></div>
       <div data-el="toast" class="toast" role="status"></div>
       <div data-el="keys" class="keys" hidden></div>
-      <div data-el="resume" class="resume" hidden>点击画面继续（锁定鼠标）</div>
+      <div data-el="pause" class="pause" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden><div class="card">
+        <h2 id="pause-title">已暂停</h2>
+        <label class="tier">画质 <select data-el="pauseTier">${TIER_OPTIONS}</select></label>
+        <p data-el="pauseNow"></p>
+        <p data-el="pauseNote" class="note" hidden>刷新以应用新画质，会回到开场画面。</p>
+        <div class="row"><button data-el="apply" class="apply" hidden>刷新以应用</button><button data-el="resume">继续</button></div>
+      </div></div>
       <pre data-el="stats" class="stats" ${this.showStats ? '' : 'hidden'}></pre>`;
     root.querySelectorAll<HTMLElement>('[data-el]').forEach((e) => (this.el[e.dataset.el!] = e));
     this.el.start.addEventListener('click', () => this.onStart());
+    this.el.resume.addEventListener('click', () => this.onResume());
+    this.el.pause.addEventListener('click', (e) => { if (e.target === this.el.pause) this.onResume(); }); // 点面板以外也继续
     this.el.prompt.addEventListener('click', () => input.trigger('interact'));
     if (TOUCH) this.addTouchButtons(root);
   }
@@ -74,6 +86,7 @@ export class Hud {
     add('加速', 'ShiftLeft');
     add('升', 'Space');
     add('降', 'KeyC');
+    add('菜单', '', 'menu');
     pad.hidden = true;
     this.el.pad = pad;
     root.append(pad);
@@ -90,6 +103,11 @@ export class Hud {
     select.value = mode;
     this.el.tierNow.textContent = mode === 'auto' ? `当前 ${label}` : '';
     select.addEventListener('change', () => onChange(select.value));
+    // 游戏中途换画质不立即刷新，等玩家确认
+    const inGame = this.el.pauseTier as HTMLSelectElement;
+    inGame.value = mode;
+    inGame.addEventListener('change', () => { this.el.apply.hidden = this.el.pauseNote.hidden = inGame.value === mode; });
+    this.el.apply.addEventListener('click', () => onChange(inGame.value));
   }
 
   toggleStats() {
@@ -198,8 +216,15 @@ export class Hud {
     this.el.mist.style.opacity = v.toFixed(3);
   }
 
-  resume(on: boolean) {
-    this.el.resume.hidden = !on;
+  get paused() {
+    return !this.el.pause.hidden;
+  }
+
+  /** 暂停面板。status 为当前实际画质的说明。 */
+  pause(on: boolean, status = '') {
+    this.el.pause.hidden = !on;
+    this.el.pauseNow.textContent = status;
+    if (on) this.el.resume.focus();
   }
 
   stats(text: string) {
