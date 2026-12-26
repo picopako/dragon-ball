@@ -148,6 +148,8 @@ b.build(ao=1.6); c.build()
 代价是总体积 +3%。经验：部件离脚本原点超过约 50 m 且有 5 cm 以下的细节，就给它单独的 Builder 和 `origin`。
 `precise_positions()` 依赖 `io_scene_gltf2` 的内部名字（`MeshoptEncoder`、`EXP_FILTER_BITS`）。**升级 bpy 后第一件事是近看塔顶圆窗**：锯齿回来就说明补丁失效了。
 
+**圣地森林。** `sanctuary.py` 的 `wood()` 给出林地密度，树、灌木、林下草丛和地面的林荫颜色都由它决定；摆放用 `ground()` 取网格上的实际高度，不要直接用 `height()`。340 m 外以整丛 `grove` 代替单棵。小径中线 `trail()` 与 `src/world/foliage.ts` 的 `TRAIL` 是同一条公式，改一处必须改另一处。`instances.ts` 的 `RANGES` 第三个数是换成贴片的距离。碰撞地面到 1067 m，须覆盖筋斗云的飞行上限 900 m。
+
 **LOD。** `lod()` 用 Decimate 修改器按比例减面。神殿另有 `far_look()`：把整座建筑并成一个 7% 面数的哑光网格 `LOD1_lookout`，从地面仰望时替换全部内容；另外 `lookout_plaster` 与 `lookout_gold` 各有一份 35% 面数的 `LOD1_*`，不按距离切换，只在 Low 或降到底时整块替换（`Stage.simplify()`）。叶片面片减面会烂掉，因此 `foliage.py` 用 `near=False` 重新生成一版稀疏的。
 
 ## 8. 示例：从零加一个模型（铜锣）

@@ -98,10 +98,10 @@ def palm(name='palm', near=True):
     return b.build(60, into='leaf')
 
 
-def shrub(name='shrub', cards=30, size=.42):
+def shrub(name='shrub', cards=30, size=.42, puffs=4):
     """带小花的圆灌木。"""
     b = Builder(name)
-    for k, (x, y, r) in enumerate(((0, 0, .8), (.62, .25, .56), (-.5, .4, .6), (.1, -.55, .56))):
+    for k, (x, y, r) in enumerate(((0, 0, .8), (.62, .25, .56), (-.5, .4, .6), (.1, -.55, .56))[:puffs]):
         crown(b, (x, y, r * .72), (r, r, r * .9), cards if k == 0 else cards * 2 // 3, size, 3 + k, (1.0, 1.06, .86))
     rnd = random.Random(8)
     if cards > 12:
@@ -112,18 +112,51 @@ def shrub(name='shrub', cards=30, size=.42):
     return b.build(60, into='leaf')
 
 
-def tree(name='oak', near=True, seed=1, height=9.0):
-    """大阔叶树：粗干分叉，五到六团层叠的树冠（概念图 01）。"""
-    b = Builder(name)
+# 树形：每团树冠的 (x, y, z, 半径)。第一团在主干顶上，其余从分叉处伸出
+SHAPES = {
+    'oak': [(0, 0, 6.6, 2.5), (2.1, .3, 5.3, 1.8), (-2.1, .6, 5.6, 1.9), (.3, -2.0, 5.2, 1.75), (-.4, 2.0, 5.4, 1.7), (.7, .2, 8.2, 1.6)],
+    # 伞形：主干高、冠幅约 9.5 m，层次横向铺开
+    'elm': [(0, .2, 6.9, 2.0), (3.0, .5, 5.9, 1.75), (-2.9, .9, 6.3, 1.85), (.7, -2.9, 5.7, 1.7), (-.6, 2.9, 6.1, 1.7), (1.3, .9, 7.9, 1.45)],
+    # 直立：高约 12 m，窄冠
+    'poplar': [(0, 0, 6.2, 1.75), (.35, .2, 4.2, 1.45), (-.3, -.1, 8.3, 1.55), (.1, .1, 10.2, 1.1)],
+}
+TINTS = {'oak': (1.42, 1.38, .92), 'elm': (2.05, 1.72, .78), 'poplar': (1.12, 1.36, 1.0)}
+BARK = '#76604a'
+
+
+def tree(name='oak', near=True, seed=1, height=9.0, shape='oak', b=None, at=(0, 0, 0)):
+    """阔叶树：粗干分叉，四到六团层叠的树冠（概念图 01）。给出 b 时只累积几何，用来拼成树丛。"""
+    own = b is None
+    b = b or Builder(name)
     rnd = random.Random(seed)
-    k = height / 9
-    b.tube('paint', [(0, 0, -.6), (.1, 0, .4), (.28, .1, 1.9), (.1, .2, 3.6 * k)], [.75, .5, .4, .3], 8 if near else 5, '#7a563a')
-    puffs = [(0, 0, 6.6, 2.5), (2.1, .3, 5.3, 1.8), (-2.1, .6, 5.6, 1.9), (.3, -2.0, 5.2, 1.75), (-.4, 2.0, 5.4, 1.7), (.7, .2, 8.2, 1.6)]
-    for i, (x, y, z, r) in enumerate(puffs if near else puffs[:1] + puffs[1:5:1]):
+    k, o = height / 9, Vector(at)
+    put = lambda pts: [tuple(o + Vector(p)) for p in pts]
+    fork = 3.6 if shape != 'poplar' else 5.5
+    b.tube('paint', put([(0, 0, -.8), (.1, 0, .4), (.28, .1, 1.9), (.1, .2, fork * k)]), [.75, .5, .4, .3], 8 if near else 4, BARK)
+    if near:                                         # 露出地面的板根
+        for i in range(5):
+            a = TAU * i / 5 + rnd.uniform(-.3, .3)
+            c, s = math.cos(a), math.sin(a)
+            b.tube('paint', put([(.3 * c, .3 * s, .95), (.62 * c, .62 * s, .3), (1.25 * c, 1.25 * s, -.12)]), [.2, .2, .06], 5, BARK)
+    puffs = SHAPES[shape]
+    for i, (x, y, z, r) in enumerate(puffs if near else puffs[:5]):
         c = Vector((x, y, z)) * k + Vector((rnd.uniform(-.3, .3), rnd.uniform(-.3, .3), rnd.uniform(-.2, .2)))
-        if near and 0 < i < 5:
-            b.tube('paint', [(.2, .15, 2.4 * k), tuple(c * .6 + Vector((0, 0, 1.2 * k))), tuple(c)], [.22, .15, .06], 5, '#7a563a')
-        crown(b, c, (r * k, r * k, r * .82 * k), 34 if near else 7, (.92 if near else 1.7) * k, seed * 9 + i, (1.22, 1.2, .9))
+        if near and 0 < i < 5 and shape != 'poplar':
+            b.tube('paint', put([(.2, .15, 2.4 * k), tuple(c * .6 + Vector((0, 0, 1.2 * k))), tuple(c)]), [.22, .15, .06], 5, BARK)
+        crown(b, o + c, (r * k, r * k, r * (.82 if shape != 'poplar' else 1.15) * k), 34 if near else 12, (.92 if near else 1.3) * k, seed * 9 + i,
+              TINTS[shape] if near else tuple(1.18 * q for q in TINTS[shape]),    # 低模面片少，内核露得多，都要提亮才和近景接得上
+              core=(.09, .20, .055) if near else (.17, .33, .09))
+    return b.build(60, into='leaf') if own else None
+
+
+def grove():
+    """树丛：七棵树拼成一团，340 m 外用它代替单棵；110 m 以外换成贴片，飞近了才画网格。"""
+    b = Builder('grove')
+    rnd = random.Random(31)
+    for i in range(7):
+        a, d = i * 2.39996, 3.4 * math.sqrt(i) + rnd.uniform(-.6, .6)
+        shape = ('oak', 'elm', 'oak', 'poplar', 'oak', 'elm', 'oak')[i]
+        tree(shape=shape, near=False, seed=40 + i, height=(10.5 if i < 3 else 8.5) * rnd.uniform(.85, 1.15), b=b, at=(d * math.cos(a), d * math.sin(a), 0))
     return b.build(60, into='leaf')
 
 

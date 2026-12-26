@@ -308,6 +308,39 @@ try {
   check('实时运行无异常', errors.length === 0, errors.join(' | ').slice(0, 400));
   await user.close();
 
+  // 圣地森林：山丘有碰撞，降档后树提前换成贴片而不是消失
+  const wood = await browser.newPage({ viewport: { width: 640, height: 360 } });
+  await wood.goto(`${url}?debug&quality=high`);
+  await wood.waitForFunction(() => window.__game, null, { timeout: 30000 });
+  const forest = await wood.evaluate(() => {
+    const { engine, world } = window.__game, { camera } = engine, V = camera.position.constructor;
+    engine.renderer.setAnimationLoop(null);
+    let holes = 0, top = 0;
+    for (let a = 0; a < 6.28; a += 0.13) {
+      for (let r = 60; r <= 900; r += 60) {
+        const hit = world.raycast(new V(Math.cos(a) * r, 390, Math.sin(a) * r), new V(0, -1, 0), 450);
+        if (hit) top = Math.max(top, hit.point.y);
+        else holes++;
+      }
+    }
+    const count = () => {
+      world.setRegion('ground', true);
+      const seen = { position: new V(6, 1.8, 46), forward: new V(0, 0, -1), halfAngle: 0.9 };
+      for (let i = 0; i < 2; i++) world.update(1 / 60, 1, seen, seen.position);
+      let mesh = 0;
+      const wooded = world.stages.sanctuary.fields.filter((f) => f.wantsCards);
+      for (const f of wooded) mesh += f.near.count + (f.far?.visible ? f.far.count : 0);
+      return { mesh, card: world.cards.mesh.geometry.instanceCount };
+    };
+    const high = count();
+    engine.quality.content('low');
+    world.restyle();
+    return { holes, top, high, low: count(), bad: engine.renderer.getContext().getError() };
+  });
+  await wood.close();
+  check('飞行范围内的山丘都有碰撞', forest.holes === 0 && forest.top > 60, `空洞 ${forest.holes}，最高 ${forest.top.toFixed(0)} m`);
+  check('降档后树提前换贴片，总数不减', forest.low.mesh < forest.high.mesh && forest.low.mesh + forest.low.card === forest.high.mesh + forest.high.card && forest.bad === 0, JSON.stringify(forest));
+
   // 自动降档：直接喂迟到的帧，看提示与面板说的是否与实际参数一致
   const slow = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   await slow.goto(`${url}?debug&quality=high`);

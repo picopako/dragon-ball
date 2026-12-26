@@ -6,6 +6,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Octree } from 'three/addons/math/Octree.js';
 import type { Tier } from '../core/quality';
+import { GROUND_TOP, TRAIL, TREE_TINT } from './foliage';
 import { InstanceField } from './instances';
 
 const FILES = [
@@ -142,6 +143,7 @@ export class Materials {
       return m;
     }
     if (!t) return surface === 2 ? new MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }) : new MeshLambertMaterial({ vertexColors: true });
+    if (s.name === 'grass') return this.grass(t);
     if (surface === 2) return new MeshStandardMaterial({ vertexColors: true, map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap });
     if (surface === 1) return new MeshLambertMaterial({ vertexColors: true, map: t.map, normalMap: t.normalMap });
     return new MeshLambertMaterial({ vertexColors: true, ...(s.name === 'tile' ? { map: t.map } : { color: average(t.map!) }) });
@@ -156,10 +158,42 @@ export class Materials {
     return m;
   }
 
+  /** 草地：天神殿的草坪照常，圣地地面另加小径与远处淡出（见 foliage.ts）。 */
+  private grass(t: MeshStandardMaterial) {
+    const { surface } = this.tier;
+    const m = surface === 2 ? new MeshStandardMaterial({ vertexColors: true, map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap })
+      : surface === 1 ? new MeshLambertMaterial({ vertexColors: true, map: t.map, normalMap: t.normalMap })
+        : new MeshLambertMaterial({ vertexColors: true, color: average(t.map!) });
+    const plain = average(t.map!);
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uPlain = { value: plain };
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGround;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vGround;\nuniform vec3 uPlain;\n${TRAIL}`)
+        .replace('#include <map_fragment>', /* glsl */ `
+          float away = 0.0, rough = 0.5;
+          #ifdef USE_MAP
+            away = smoothstep(10.0, 65.0, length(vViewPosition)) * step(vGround.y, ${GROUND_TOP}.0);
+            vec3 blade = texture2D(map, vMapUv).rgb;
+            rough = clamp(0.5 + (blade.g / uPlain.g - 1.0) * 0.6, 0.0, 1.0);
+            float broad = texture2D(map, vMapUv * 0.043).g / uPlain.g;
+            diffuseColor.rgb *= mix(blade, uPlain * mix(1.0, broad, 0.3), away);
+          #endif`)
+        .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.34, 0.17) * (0.8 + 0.4 * rough), trail(vGround, rough) * 0.9);`)
+        .replace('#include <normal_fragment_maps>', ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (1.0 - away);'));
+    };
+    return m;
+  }
+
   private leaf(map: Texture) {
     const m = new MeshLambertMaterial({ map, vertexColors: true, side: DoubleSide, alphaTest: 0.42, envMapIntensity: 1.1 });
     m.alphaToCoverage = this.tier.msaa && !this.tier.post;
     m.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${TREE_TINT}`).replace('#include <color_vertex>', `#include <color_vertex>
+        #ifdef USE_INSTANCING
+          if (instanceMatrix[3].y < ${GROUND_TOP}.0) vColor.rgb *= treeTint(instanceMatrix[3].xz);
+        #endif`);
       shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', LEAF_NORMAL);
     };
     return m;

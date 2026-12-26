@@ -29,7 +29,7 @@ async function boot() {
     const [maps, models] = await Promise.all([loadCloudMaps(), loadModels((r) => hud.progress(r))]);
     const sky = new Sky(engine.scene, engine.renderer, tier.shadow, maps.sea, tier.ibl);
     const materials = new Materials(models.materials, tier, sky.environment);
-    const world = new World(engine.scene, sky, models, materials, tier, maps);
+    const world = new World(engine.scene, sky, models, materials, tier, maps, engine.renderer);
     materials.dress(models.goku);
     const nimbus = new Nimbus(models.nimbus, new Actor(models.goku, 1.6, 0, 4), world);
     engine.scene.add(nimbus.root, nimbus.trail.mesh);

@@ -4,6 +4,8 @@ import {
 } from 'three';
 import { CLOUD_Y, SUN_DIR } from '../core/config';
 import { lerp, smoothstep } from '../core/math';
+import type { Impostors } from './impostors';
+import type { Casters } from './instances';
 
 /** 地平线颜色：天空、云海远端与雾共用，接缝处才看不出边界。 */
 export const HORIZON = new Color(0.46, 0.68, 0.93);
@@ -11,6 +13,8 @@ const DEEP = new Color('#6fa6cf');
 /** 纯白虚空：超过 1，色调映射后才是真正的白。 */
 const WHITE = new Color(2.6, 2.55, 2.42);
 const FOG_DENSITY = 0.00042;
+/** 贴近地面时雾加浓到 1.8 倍：600 m 外的树林明显发蓝，远山融进天际。 */
+const HAZE = 0.8;
 const SUN = 4.1;
 const AMBIENT = 1.9;
 /** 有环境贴图时半球光只作少量补充。 */
@@ -21,6 +25,8 @@ const INDOOR = 2.9;
 /** 天空渐变、太阳、环境光照与雾。whiteness=1 时整个天穹化为纯白（精神时间屋）。 */
 export class Sky {
   readonly sun = new DirectionalLight('#ffefd2', SUN);
+  /** 当前阴影覆盖范围，供实例筛选投影者。 */
+  readonly casters: Casters = { center: new Vector3(), direction: new Vector3(), radius: 0 };
   private readonly hemi = new HemisphereLight('#dfe8ff', '#fff0dc', AMBIENT);
   private readonly fog = new FogExp2(HORIZON.getHex(), FOG_DENSITY);
   /** 只给金色材质使用；哑光材质不做环境采样。 */
@@ -109,6 +115,9 @@ export class Sky {
 
   /** 把阴影范围对准某区域，重绘由 redrawShadow 触发。 */
   focusShadow(center: Vector3, radius: number, direction = SUN_DIR) {
+    this.casters.center.copy(center);
+    this.casters.direction.copy(direction).normalize();
+    this.casters.radius = radius;
     const cam = this.sun.shadow.camera;
     this.sun.target.position.copy(center);
     this.sun.position.copy(center).addScaledVector(direction, 220);
@@ -118,6 +127,17 @@ export class Sky {
     cam.far = 420;
     cam.updateProjectionMatrix();
     this.sun.target.updateMatrixWorld();
+  }
+
+  /** 用户外白天的光照给远景树拍贴片。 */
+  shoot(cards: Impostors) {
+    const sun = this.sun.clone(), hemi = this.hemi.clone();
+    sun.position.copy(SUN_DIR);
+    sun.target.position.set(0, 0, 0);
+    sun.intensity = SUN;
+    hemi.color.set('#dfe8ff');
+    hemi.intensity = this.ibl ? IBL_AMBIENT : AMBIENT;
+    cards.bake([sun, hemi], this.ibl ? this.environment : null, 0.56);
   }
 
   redrawShadow() {
@@ -131,7 +151,7 @@ export class Sky {
     // 塔顶高度俯瞰时大地没入蓝色空气（概念图 02）
     const tower = camera.y < CLOUD_Y ? smoothstep(190, 285, camera.y) : 0;
     this.fog.color.copy(inVoid ? WHITE : HORIZON).lerp(DEEP, tower).lerp(WHITE, cloud);
-    this.fog.density = inVoid ? 0.006 : lerp(FOG_DENSITY * (1 + 3.2 * tower), 0.045, cloud * cloud);
+    this.fog.density = inVoid ? 0.006 : lerp(FOG_DENSITY * (1 + 3.2 * tower + HAZE * (1 - smoothstep(60, 240, camera.y))), 0.045, cloud * cloud);
     this.hemi.color.set(inVoid ? '#fff3dc' : '#dfe8ff');
     const ambient = this.ibl ? IBL_AMBIENT : AMBIENT;
     this.hemi.intensity = inVoid ? (this.ibl ? 0.45 : 2.8) : lerp(ambient, ambient + INDOOR - AMBIENT, indoor);
