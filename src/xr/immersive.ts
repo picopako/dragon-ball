@@ -5,7 +5,6 @@ import {
 import type { Engine } from '../core/engine';
 import type { Input } from '../core/input';
 import { damp } from '../core/math';
-import { Governor } from '../core/quality';
 import type { Caption, Hud } from '../ui/hud';
 import type { View, World } from '../world/world';
 import { createGloves } from './gloves.mjs';
@@ -175,18 +174,7 @@ export class Immersive {
       gloves: createGloves(),
       quality: quality.now,
       onAvailable: (btn) => hud.xrAvailable(btn),
-      watch: (_, apply) => new Governor([
-        ...quality.below.map((name) => () => {
-          const message = engine.drop(name);
-          apply.foveation(name === 'low' ? 1 : Math.max(0.8, quality.now.foveation));
-          return message + (quality.remember(name) ? '。分辨率下次进入时降低' : '');
-        }),
-        // 到底就停：不降刷新率，如实告诉玩家
-        () => {
-          apply.foveation(1);
-          return '已到最低画质，不会再降';
-        },
-      ], (message) => engine.onDowngrade(message)),
+      watch: () => engine.governor,
       dismiss: () => {
         const stay = this.turned;
         this.turned = false;
@@ -209,7 +197,8 @@ export class Immersive {
         hud.setImmersive(false);
         this.release();
         engine.perf.reset();
-        quality.settleScale();
+        quality.settle(engine.governor.roomy);
+        engine.governor.start(engine.webHz);
         onLeave();
         setTimeout(() => engine.resize());
       },
@@ -339,14 +328,6 @@ export class Immersive {
     const direct = renderer.getContext().getExtension('WEBGL_multisampled_render_to_texture');
     return `${projection ? '投影层' : 'GL层'} ${layer.textureWidth ?? layer.framebufferWidth}x${layer.textureHeight ?? layer.framebufferHeight} AA${this.samples ?? '—'}${projection ? (direct ? ' 片上解析' : ' 显式解析') : ''}`
       + `\n空间 ${this.state.referenceSpaceType} · 输入 ${this.state.inputMode} · 注视点 ${level === null || level === undefined ? '无' : level.toFixed(2)}/${quality.now.foveation}`;
-  }
-
-  watch(ms: number, busy: boolean) {
-    this.state.governor?.sample(ms, busy);
-  }
-
-  get level() {
-    return this.state.governor?.level ?? 0;
   }
 
 }

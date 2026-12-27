@@ -27,7 +27,7 @@ export interface Stage {
   far: Mesh | null;
   fields: InstanceField[];
   /** 换上低模（顶点色材质那一档用）。只有整块网格需要，实例化物件靠距离切换。 */
-  simplify(): void;
+  simplify(on: boolean): void;
   collider: Octree;
   anchors: Record<string, Anchor>;
 }
@@ -66,7 +66,7 @@ export class Materials {
   }
 
   /**
-   * 降档：按当前档位参数重做材质，并把场景里正在用的旧材质换掉。
+   * 自适应换级：按当前参数重做材质，并把场景里正在用的旧材质换掉。
    * 环境光与阴影开关会改变着色器，所以没换的材质也要重新编译。
    */
   restyle(scene: Object3D) {
@@ -263,7 +263,7 @@ export function buildStage(source: Group, position: Vector3, materials: Material
 
   const root = new Group();
   const fields: InstanceField[] = [];
-  const simpler: [Mesh, BufferGeometry][] = [];
+  const simpler: [Mesh, BufferGeometry, BufferGeometry][] = [];
   for (const [geometry, meshes] of buckets) {
     const name = baseName(meshes[0]);
     const material = materials.get(meshes[0].material as MeshStandardMaterial);
@@ -281,7 +281,7 @@ export function buildStage(source: Group, position: Vector3, materials: Material
     } else {
       const mesh = place(meshes[0], material);
       const low = lods.get(name);
-      if (low) simpler.push([mesh, low.geometry]);
+      if (low) simpler.push([mesh, mesh.geometry, low.geometry]);
       mesh.castShadow = lit;
       mesh.receiveShadow = lit;
       root.add(mesh);
@@ -294,7 +294,7 @@ export function buildStage(source: Group, position: Vector3, materials: Material
     o.updateMatrixWorld(true);
     o.matrixWorldAutoUpdate = false; // 静态内容不再逐帧重算矩阵
   }
-  const simplify = () => { for (const [mesh, low] of simpler) mesh.geometry = low; };
+  const simplify = (on: boolean) => { for (const [mesh, full, low] of simpler) mesh.geometry = on ? low : full; };
   return { root, far, fields, simplify, collider, anchors };
 }
 

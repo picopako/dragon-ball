@@ -29,7 +29,7 @@ async function boot() {
     const [maps, models] = await Promise.all([loadCloudMaps(), loadModels((r) => hud.progress(r))]);
     const sky = new Sky(engine.scene, engine.renderer, tier.shadow, maps.sea, tier.ibl);
     const materials = new Materials(models.materials, tier, sky.environment);
-    const world = new World(engine.scene, sky, models, materials, tier, maps, engine.renderer);
+    const world = new World(engine.scene, sky, models, materials, tier, maps, engine.renderer, engine.quality.best.surface > 0);
     materials.dress(models.goku);
     const nimbus = new Nimbus(models.nimbus, new Actor(models.goku, 1.6, 0, 4), world);
     engine.scene.add(nimbus.root, nimbus.trail.mesh);
@@ -43,7 +43,6 @@ async function boot() {
       () => input.trigger(game.mode === 'ascent' ? 'skip' : 'stats'),
     ));
     hud.onEnterXR = () => xr.state.enter();
-    engine.onXRFrame = (ms, busy) => xr.watch(ms, busy);
     hud.tier(engine.quality.mode, tier.label, (mode) => {
       Quality.save(mode);
       const url = new URL(location.href);
@@ -54,6 +53,7 @@ async function boot() {
     hud.onResume = () => game.menu(false);
     engine.onDowngrade = (message) => hud.toast(message, 6);
     engine.onRestyle = () => game.restyle();
+    engine.covered = () => game.covered;
     const params = new URLSearchParams(location.search);
     const bench = params.has('bench') ? new Bench(engine, game, world, params.has('stereo')) : null;
     engine.start((dt, now, frame) => {

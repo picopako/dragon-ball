@@ -2,7 +2,7 @@ import { PCFShadowMap, PerspectiveCamera, Scene, WebGLRenderer, type Camera } fr
 import './shadows';
 import { Perf } from './perf';
 import { EXPOSURE, Post, TONE_MAPPING } from './post';
-import { BUDGET, Governor, TIERS, type Quality, type TierName } from './quality';
+import { BUDGET, Governor, type Quality } from './quality';
 
 /** 渲染器与主循环。High 档多一个全屏 pass；其余档位与头显内在材质着色器里完成色调映射。 */
 export class Engine {
@@ -11,13 +11,14 @@ export class Engine {
   readonly camera = new PerspectiveCamera(62, 1, 0.1, 6000);
   readonly perf: Perf;
   private readonly post: Post | null;
-  /** 网页模式的降档器；头显内由 XR 会话自带的降档器接管。 */
-  private readonly governor: Governor;
+  /** 按帧间隔调整画质，网页与头显共用。 */
+  readonly governor: Governor;
   private readonly warmup: number[] = [];
-  /** 头显内的帧间隔交给 XR 自己的降档器。 */
-  onXRFrame: (ms: number, busy: boolean) => void = () => undefined;
-
-  /** 自动降档之后调用，message 如实说明改了什么。 */
+  /** 网页模式估出的刷新率；退出全空间后按它重新开始统计。 */
+  webHz: number = BUDGET.hz;
+  /** 画面是否正被白幕遮住，且还没到最白：此时换材质看不出停顿。 */
+  covered: () => boolean = () => false;
+  /** 自动降档之后调用，message 如实说明改了什么。升回来不提示。 */
   onDowngrade: (message: string) => void = () => undefined;
   /** 画面内容换档：参数已写入 quality.now，由它把材质、阴影与环境光真正切换过去。 */
   onRestyle: () => void = () => undefined;
@@ -31,24 +32,19 @@ export class Engine {
     this.renderer.shadowMap.autoUpdate = false; // 场景静态，只在切换区域时重绘阴影
     this.perf = new Perf(this.renderer);
     this.post = quality.now.post ? new Post(this.renderer, quality.now) : null;
-    const dpr = Math.min(devicePixelRatio, quality.now.dpr);
-    const shrink = (k: number) => () => {
-      quality.now.dpr = Math.max(0.6, Math.min(devicePixelRatio, quality.now.dpr) * k);
-      this.resize();
-      return `画面跟不上，已把清晰度降到 ${Math.round((quality.now.dpr / dpr) * 100)}%`;
-    };
-    const drops = quality.below.map((name) => () => this.drop(name));
-    this.governor = new Governor([shrink(0.85), ...drops.flatMap((d) => [d, shrink(0.85)])], (m) => this.onDowngrade(m));
+    this.governor = new Governor(quality, (level) => this.shift(level), () => this.covered());
     this.resize();
     addEventListener('resize', () => this.resize());
   }
 
-  /** 画面内容降到某一档，返回给玩家看的说明。 */
-  drop(name: TierName) {
-    this.quality.content(name);
-    this.onRestyle();
-    const { shadow, surface } = TIERS[name];
-    return `画面跟不上，已关闭环境光${shadow ? '、缩小阴影' : '和阴影'}${surface ? '' : '，换用简化材质'}，并减少积云与远景`;
+  /** 换到某一级画质。注视点渲染与积云、远景即时生效；阴影、环境光、材质要重编译，由 onRestyle 用白闪遮住。 */
+  private shift(level: number) {
+    const { quality, renderer } = this, { isPresenting } = renderer.xr, heavy = quality.heavy(level);
+    const cut = quality.apply(level, isPresenting);
+    if (isPresenting) renderer.xr.setFoveation(quality.now.foveation);
+    else this.resize();
+    if (heavy) this.onRestyle();
+    if (cut.length) this.onDowngrade(`为保持流畅，已${cut.join('、')}`);
   }
 
   resize() {
@@ -86,7 +82,7 @@ export class Engine {
     this.renderer.setAnimationLoop((now, frame) => {
       const raw = last ? now - last : 1000 / BUDGET.hz;
       last = now;
-      if (this.renderer.xr.isPresenting) this.onXRFrame(raw, busy());
+      if (this.renderer.xr.isPresenting) this.governor.sample(raw, busy());
       else this.watch(raw, busy());
       this.perf.begin(now);
       const draw = update(Math.min(raw / 1000, 0.1), now, frame);
@@ -103,7 +99,8 @@ export class Engine {
       this.warmup.push(raw);
       if (this.warmup.length === 60) {
         const median = [...this.warmup].sort((a, b) => a - b)[30];
-        this.governor.start(Math.min(BUDGET.hz, Math.max(60, 1000 / median)));
+        this.webHz = Math.min(BUDGET.hz, Math.max(60, 1000 / median));
+        this.governor.start(this.webHz);
       }
       return;
     }
