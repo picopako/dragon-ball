@@ -33,8 +33,8 @@ node tests/zoom.mjs deck tower 9,303,22 0,300,0 50      # 近景截图 tests/sho
 | --- | --- | --- |
 | `build_all.py` | — | 入口；`MODULES` 列表决定可重建的模块 |
 | `common.py` | — | `Builder` 几何累积器、材质表、AO、LOD、实例副本、锚点、导出；`spire`/`belvedere` 共用构件 |
-| `textures.py` | — | 每种材质的 albedo / normal / ORM 画法，叶片图集 `CELLS` |
-| `materials.py` | `public/textures/*.ktx2`、`src/world/surfaces.json` | 调用 `common.library()` 写原始像素到 `.cache/textures`，再由 `tools/textures.mjs` 压缩 |
+| `textures.py` | — | 青花 `porcelain` 与叶片图集 `CELLS` 的画法。其余材质在 `src/surface/paint.ts`，由用户设备现画 |
+| `materials.py` | `public/textures/{leaf_albedo,porcelain_albedo,gold_orm}.ktx2` | 调用 `common.library()` 写原始像素到 `.cache/textures`，再由 `tools/textures.mjs` 压缩 |
 | `sky_clouds.py` | `public/textures/{sea,puff_a,puff_b}.ktx2` | 云海高度与阴影、积云六向光照面片（纯 numpy） |
 | `foliage.py` | — | 棕榈、灌木、树、柏树、修剪球、草簇的生成函数 |
 | `lookout.py` | `lookout.glb` | 天神殿 |
@@ -101,13 +101,13 @@ b.build(ao=1.6); c.build()
 - 一次性颜色用 `paint` 加 `color='#rrggbb'`；`color` 也可以是 `lambda v: (r, g, b)`，此时是**线性**值，`v` 是局部坐标。
 - 最终颜色 = 贴图 albedo × 顶点色（调色板色 × `color` × AO）。所以有贴图的材质，调色板色应偏亮。
 - 顶点色必须写成渲染用颜色层。`export()` 里的 `check_colors` 会断言 `COLOR_0` 存在，缺了会直接报错。
-- 贴图**只存在 `public/textures/*.ktx2`**，其他 GLB 只带材质名；运行时 `Materials.get()` 按名字取。改画法后跑 `npm run models -- materials`，其他模型不用重建。
+- GLB 只带材质名；运行时 `Materials.get()` 按名字取。多数材质的画法在 `src/surface/paint.ts`，改完刷新页面即可看到，不用重建任何模型；叶片与青花在 `textures.py`，改完跑 `npm run models -- materials`。
 - UV 不手工展：`lathe` 沿圆周和弧长展开，`wall` 沿墙长展开，其余按法线盒式投影。`SIZE` 是一张贴图覆盖的米数。
 - 金饰带：`gold` 贴图上半张是卷草纹，下半张是素金；`lathe(..., band=1)` 才会用到上半张。
 - AO：`occlude()` 每顶点 20 条射线，最暗乘 0.55。它是逐顶点的，大平面顶点太稀时看不出接触阴影，要加段数。`crystal` 不参与遮挡，否则玻璃里的沙子会发灰。
 - 焊接只在同一颜色名内进行，不同颜色之间不焊，避免串色。
 
-新增一种带贴图的材质：在 `textures.py` 写函数并登记到 `SURFACES` → `common.py` 的 `PALETTE`、`TARGET`（如需归并）、`SIZE` 各加一项 → 重建 `materials`。
+新增一种带贴图的材质：在 `src/surface/paint.ts` 写函数并登记到 `SEEDS`、`PAINTERS` → `src/world/studio.ts` 的 `NAMES`、`src/world/textures.ts` 的 `PAINTED` → `common.py` 的 `PALETTE`、`TARGET`（如需归并）、`SIZE` 各加一项。画法要求：四边可平铺；以像素计的量按边长缩放，512 与 2048 画出同一幅图案。
 
 ## 6. 命名规则：节点名 → 运行时行为
 
@@ -135,8 +135,6 @@ b.build(ao=1.6); c.build()
 | 位置精度 | 16 位尾数（导出器默认 12 位） | 见下 |
 | 其他属性精度 | 保持 12 位 | 法线、UV、颜色看不出差别，不值得加体积 |
 | 物体原点 | 塔身 z=140，观景台 z=300 | 见下 |
-| 贴图 | WebP，质量 90 | 全部贴图约 1.3 MB；法线贴图质量再低会出现块状高光 |
-| ORM 贴图 | 半分辨率 | 粗糙度变化平缓，省显存 |
 | `export_apply` | 关 | 修改器在脚本里已应用；打开会拆散共享网格，实例化失效 |
 | 动画、相机、灯光 | 关 | 动作由 `Actor` 用代码驱动，灯光在 `sky.ts` |
 
@@ -297,7 +295,7 @@ git ls-files | grep -E '^(dist|node_modules|tests/shots|\.venv)|\.(log|png)$|DS_
 | 现象 | 原因与做法 |
 | --- | --- |
 | Blender 应用在这台机器上起不来 | 改用官方 `bpy` 模块，功能相同；需要 Python 3.13 |
-| 用 Cycles Metal 烘焙没有结果 | 已放弃。AO 用 BVH 射线，云与贴图用 numpy，不需要显卡 |
+| 用 Cycles Metal 烘焙没有结果 | 已放弃。AO 用 BVH 射线，云用 numpy，不需要显卡 |
 | 想无头渲染预览图 | 不用 Blender 渲染，用 `tests/zoom.mjs` 调本机 Chrome 拍真实画面，光照与材质才一致 |
 | 改了模型页面没变 | 测试读 `dist/`，要先 `npm run build`；浏览器里强制刷新 |
 | 圆形变锯齿、细杆粗细不一 | 顶点精度，见第 7 节 |

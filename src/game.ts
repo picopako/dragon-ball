@@ -38,6 +38,8 @@ export class Game {
   private summonT = 0;
   private insideSeconds = 0;
   private statsAt = 0;
+  /** 统计面板里的贴图进度。 */
+  textures: () => string = () => '';
   /** 头显会话；未进入全空间时 active 为 false。 */
   xr: Immersive | null = null;
   /** 按头显的宽视野裁剪（基准测试模拟双眼时使用）。 */
@@ -595,7 +597,7 @@ export class Game {
     if (hud.showStats && now - this.statsAt > 500) {
       this.statsAt = now;
       const { quality, level } = this.engine;
-      hud.stats(this.engine.perf.text(`画质 ${quality.describe(this.immersive)}  自适应 ${level}/${quality.worst}${this.immersive ? `\n${this.xr!.layerText()}` : ''}`));
+      hud.stats(this.engine.perf.text(`画质 ${quality.describe(this.immersive)}  自适应 ${level}/${quality.worst}  ${this.textures()}${this.immersive ? `\n${this.xr!.layerText()}` : ''}`));
     }
   }
 }

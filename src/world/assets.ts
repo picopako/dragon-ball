@@ -33,6 +33,9 @@ export interface Stage {
   anchors: Record<string, Anchor>;
 }
 
+// 法线贴图只存 x、y（压缩后更清楚），z 一律由长度为 1 还原
+ShaderChunk.normal_fragment_maps = ShaderChunk.normal_fragment_maps.replace('#if defined( USE_PACKED_NORMALMAP )', '#if 1');
+
 /** 叶片面片用自定义法线表示整团树冠的朝向，正反面不应翻转。 */
 const LEAF_NORMAL = ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0');
 
@@ -80,9 +83,7 @@ const SHEEN = ShaderChunk.lights_lambert_pars_fragment.replace(
 export class Materials {
   private readonly table = new Map<string, Material>();
 
-  constructor(private readonly textures: Textures, private readonly tier: Tier, private readonly environment: Texture) {
-    for (const { map, normalMap } of Object.values(textures.surfaces)) for (const t of [map, normalMap]) if (t) t.anisotropy = tier.anisotropy;
-  }
+  constructor(private readonly textures: Textures, private readonly tier: Tier, private readonly environment: Texture) {}
 
   /** 角色等非静态模型也换用共享材质。 */
   dress(model: Object3D) {
@@ -182,19 +183,21 @@ export class Materials {
     m.onBeforeCompile = (shader) => {
       shader.uniforms.uSheen = { value: new Vector2(gloss, tight) };
       if (detail) {
-        shader.uniforms.uFine = { value: this.textures.details[detail.name] };
+        shader.uniforms.uFine = { value: this.textures.details[detail.name].normal };
+        shader.uniforms.uTone = { value: this.textures.details[detail.name].tone };
         shader.uniforms.uFineLook = { value: new Vector3(detail.repeat, detail.tint, detail.bump) };
       }
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', /* glsl */ `#include <common>
           uniform vec2 uSheen;
           #ifdef FINE
-            uniform sampler2D uFine;
+            uniform sampler2D uFine, uTone;
             uniform vec3 uFineLook;
           #endif`)
         .replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
           #ifdef FINE
-            vec3 fine = (texture2D(uFine, vMapUv * uFineLook.x).rgb - 0.5) * (1.0 - smoothstep(${DETAIL_NEAR}.0, ${DETAIL_FAR}.0, length(vViewPosition)));
+            vec2 fineUv = vMapUv * uFineLook.x;
+            vec3 fine = (vec3(texture2D(uFine, fineUv).rg, texture2D(uTone, fineUv).r) - 0.5) * (1.0 - smoothstep(${DETAIL_NEAR}.0, ${DETAIL_FAR}.0, length(vViewPosition)));
             diffuseColor.rgb *= 1.0 + 2.0 * fine.b * uFineLook.y;
           #endif`)
         .replace('#include <normal_fragment_maps>', ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', /* glsl */ `mapN.xy *= normalScale;
@@ -247,7 +250,8 @@ export class Materials {
     const m = new MeshLambertMaterial({ map, vertexColors: true, side: DoubleSide, alphaTest: 0.42, envMapIntensity: 1.1 });
     m.alphaToCoverage = this.tier.msaa && !this.tier.post;
     m.onBeforeCompile = (shader) => {
-      shader.uniforms.uFine = { value: this.textures.details.crag };
+      shader.uniforms.uFine = { value: this.textures.details.crag.normal };
+      shader.uniforms.uTone = { value: this.textures.details.crag.tone };
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vBark;\n${TREE_TINT}`)
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBark = position;').replace('#include <color_vertex>', `#include <color_vertex>
         #ifdef USE_INSTANCING
@@ -255,12 +259,12 @@ export class Materials {
         #endif`);
       // 枝干取图集里的纯白格：只有这些像素去采样细节贴图，竖向拉长成树皮的纤维
       shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', LEAF_NORMAL)
-        .replace('#include <common>', '#include <common>\nvarying vec3 vBark;\nuniform sampler2D uFine;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vBark;\nuniform sampler2D uFine, uTone;')
         .replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
           vec2 barkUv = vec2((vBark.x + vBark.z) * 1.7, vBark.y * 0.45), barkX = dFdx(barkUv), barkY = dFdy(barkUv);
           if (all(greaterThan(vMapUv, vec2(0.42, 0.04))) && all(lessThan(vMapUv, vec2(0.46, 0.12)))) {
-            vec3 bark = textureGrad(uFine, barkUv, barkX, barkY).rgb - 0.5;
-            diffuseColor.rgb *= max(0.3, 1.0 + (3.2 * bark.b + 1.1 * bark.r) * (1.0 - smoothstep(8.0, 25.0, length(vViewPosition))));
+            float bark = 3.2 * (textureGrad(uTone, barkUv, barkX, barkY).r - 0.5) + 1.1 * (textureGrad(uFine, barkUv, barkX, barkY).r - 0.5);
+            diffuseColor.rgb *= max(0.3, 1.0 + bark * (1.0 - smoothstep(8.0, 25.0, length(vViewPosition))));
           }`);
     };
     return m;

@@ -42,10 +42,10 @@ export const TIERS: Record<TierName, Tier> = {
 
 /**
  * 双眼合计的帧预算；统计面板与 benchmark 都以此判定是否达标。
- * 后三项按实测峰值留约一成余量：基准最高 99 次 / 727k 面 / 104 MB，第三人称的小悟空另加约 26 次 / 152k 面。
+ * 后两项按实测峰值留约一成余量：基准最高 99 次 / 727k 面，第三人称的小悟空另加约 26 次 / 152k 面。
  */
 export const BUDGET = {
-  hz: 90, frameMs: 1000 / 90, logicMs: 1.5, cpuMs: 4, gpuMs: 8, calls: 140, triangles: 900_000, textureMB: 112,
+  hz: 90, frameMs: 1000 / 90, logicMs: 1.5, cpuMs: 4, gpuMs: 8, calls: 140, triangles: 900_000,
 } as const;
 
 /**

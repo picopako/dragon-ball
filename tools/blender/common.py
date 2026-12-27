@@ -38,7 +38,7 @@ def srgb(hex_color):
     return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
 
 
-# 名称: (颜色, 粗糙度, 金属度, 额外选项)。带 tex 的见 textures.py，颜色写进顶点色后与贴图相乘
+# 名称: (颜色, 粗糙度, 金属度, 额外选项)。贴图画法见 src/surface/paint.ts 与 textures.py，颜色写进顶点色后与贴图相乘
 PALETTE = {
     'wall': ('#fffaf0', .8, 0, {}),
     'white': ('#fffdf6', .7, 0, {}),
@@ -129,25 +129,9 @@ def raw_texture(name, a, flip=True):
 
 
 def library():
-    """全部材质贴图。粗糙度只有金色用得到，其余材质在运行时是漫反射加一层日光高光。"""
-    from concurrent.futures import ThreadPoolExecutor
-
-    def one(name):
-        if name == 'leaf':
-            raw_texture('leaf_albedo', textures.leaf_atlas())
-        elif name in textures.DETAILS:
-            raw_texture(f'{name}_detail', textures.DETAILS[name]())
-        else:
-            albedo, normal, rough = textures.SURFACES[name]()
-            raw_texture(f'{name}_albedo', albedo)
-            if name != 'porcelain':              # 釉面不用法线
-                raw_texture(f'{name}_normal', normal)
-            if name == 'gold':                   # G 粗糙度、B 金属度，符合 glTF 约定；变化平缓，半分辨率足够
-                small = (rough[::2, ::2] + rough[1::2, ::2] + rough[::2, 1::2] + rough[1::2, 1::2]) / 4
-                raw_texture('gold_orm', np.stack([np.ones_like(small), small, np.full_like(small, PALETTE[name][2])], -1))
-        print(f'[textures] {name}', flush=True)
-    with ThreadPoolExecutor(4) as pool:
-        list(pool.map(one, [*textures.SURFACES, *textures.DETAILS, 'leaf']))
+    """随站点下载的材质贴图。其余材质由 src/surface/paint.ts 在用户设备上现画。"""
+    raw_texture('leaf_albedo', textures.leaf_atlas())
+    raw_texture('porcelain_albedo', textures.porcelain())
 
 
 def material(name):
