@@ -5,6 +5,7 @@ import {
 import type { Engine } from '../core/engine';
 import type { Input } from '../core/input';
 import { damp } from '../core/math';
+import type { BothEyes } from '../core/perf';
 import type { Caption, Hud } from '../ui/hud';
 import type { View, World } from '../world/world';
 import { createGloves } from './gloves.mjs';
@@ -316,7 +317,7 @@ export class Immersive {
     this.state.draw();
     if (this.samples !== null || !this.active) return;
     const gl = this.engine.renderer.getContext() as WebGL2RenderingContext;
-    this.samples = gl.getParameter(gl.SAMPLES);
+    this.samples = (this.engine.renderer.xr as BothEyes).bothEyes?.samples ?? gl.getParameter(gl.SAMPLES);
   };
 
   layerText() {
@@ -324,9 +325,10 @@ export class Immersive {
     const layer = renderer.xr.getBaseLayer() as Partial<XRWebGLLayer & XRProjectionLayer> | null;
     if (!layer) return '图层 —';
     const projection = layer.textureWidth !== undefined;
+    const both = (renderer.xr as BothEyes).bothEyes;
     const level = layer.fixedFoveation;
     const direct = renderer.getContext().getExtension('WEBGL_multisampled_render_to_texture');
-    return `${projection ? '投影层' : 'GL层'} ${layer.textureWidth ?? layer.framebufferWidth}x${layer.textureHeight ?? layer.framebufferHeight} AA${this.samples ?? '—'}${projection ? (direct ? ' 片上解析' : ' 显式解析') : ''}`
+    return `${projection ? '投影层' : 'GL层'} ${layer.textureWidth ?? layer.framebufferWidth}x${layer.textureHeight ?? layer.framebufferHeight} AA${this.samples ?? '—'}${both ? ' 双眼一次画' : projection ? (direct ? ' 片上解析' : ' 显式解析') : ''}`
       + `\n空间 ${this.state.referenceSpaceType} · 输入 ${this.state.inputMode} · 注视点 ${level === null || level === undefined ? '无' : level.toFixed(2)}/${quality.now.foveation}`;
   }
 

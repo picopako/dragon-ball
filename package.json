@@ -10,6 +10,7 @@
     "models": "sh tools/blender/build.sh",
     "test": "node tests/walkthrough.mjs",
     "test:xr": "node tests/xr.mjs",
+    "test:multiview": "node tests/multiview.mjs",
     "bench": "node tests/bench.mjs",
     "regress": "node tests/cost.mjs floor",
     "compare": "node tests/compare.mjs"

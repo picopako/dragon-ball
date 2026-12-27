@@ -1,6 +1,6 @@
 import { PCFShadowMap, PerspectiveCamera, Scene, WebGLRenderer, type Camera } from 'three';
 import './shadows';
-import { Perf } from './perf';
+import { Perf, type BothEyes } from './perf';
 import { EXPOSURE, Post, TONE_MAPPING } from './post';
 import { BUDGET, Governor, type Quality } from './quality';
 
@@ -30,6 +30,8 @@ export class Engine {
     this.renderer.shadowMap.enabled = quality.now.shadow > 0;
     this.renderer.shadowMap.type = PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false; // 场景静态，只在切换区域时重绘阴影
+    // 头显支持时一次绘制同时画两只眼，绘制次数减半（tools/three-multiview.mjs）；?multiview=0 关掉，用来在真机上对比
+    (this.renderer.xr as BothEyes).multiview = new URLSearchParams(location.search).get('multiview') !== '0';
     this.perf = new Perf(this.renderer);
     this.post = quality.now.post ? new Post(this.renderer, quality.now) : null;
     this.governor = new Governor(quality, (level) => this.shift(level), () => this.covered());
