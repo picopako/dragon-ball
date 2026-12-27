@@ -1,12 +1,11 @@
 """体积云离线烘焙（纯 numpy，不需要显卡，结果可复现）。
 
-1. sea.webp      可平铺云海：团块堆叠的高度场。R 高度，G 太阳直射（含自阴影与透光），B 谷底遮蔽，A 薄云 fbm。
-2. puff_a/b.webp 八朵积云的面片图集。先用“大团上长小团”的球群加噪声侵蚀得到三维密度，
+1. sea           可平铺云海：团块堆叠的高度场。R 高度，G 太阳直射（含自阴影与透光），B 谷底遮蔽，A 薄云 fbm。
+2. puff_a/b      八朵积云的面片图集。先用“大团上长小团”的球群加噪声侵蚀得到三维密度，
                  再沿六个轴向累积透光率（六向光照）。a: 右 / 左 / 上 / 透明度，b: 前 / 后 / 下。
                  运行时按太阳在面片坐标系里的方向混合六张光照，朝哪边看、逆光还是顺光都成立。
 """
 import math
-import os
 import sys
 
 import numpy as np
@@ -14,8 +13,6 @@ import numpy as np
 from textures import blur, fbm, noise, step, warp
 
 PI, TAU = math.pi, math.tau
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-OUT = os.path.join(ROOT, 'public', 'textures')
 N_SEA = 1024
 SPAN = 900.0                      # 云海贴图一张覆盖的米数
 SUN = np.array([.52, .46])        # 与 src/core/config.ts 的 SUN_DIR 水平方向一致（three 的 x, z）
@@ -24,18 +21,11 @@ CELL = 512
 COLS, ROWS = 4, 2
 
 
-def save(name, a, quality=92):
-    import bpy
-    os.makedirs(OUT, exist_ok=True)
-    h, w = a.shape[:2]
-    im = bpy.data.images.new(name, w, h, alpha=a.shape[2] == 4, is_data=True)
-    px = np.ones((h, w, 4), np.float32)
-    px[..., :a.shape[2]] = np.clip(a, 0, 1)
-    im.alpha_mode = 'CHANNEL_PACKED'
-    im.pixels.foreach_set(px.ravel())
-    im.filepath_raw, im.file_format = os.path.join(OUT, f'{name}.webp'), 'WEBP'
-    im.save(quality=quality)
-    print(f'[clouds] {name}.webp {os.path.getsize(im.filepath_raw) / 1024:.0f} KB', flush=True)
+def save(name, a):
+    from common import raw_texture
+    # 压缩贴图上传时不能翻转，行序须在这里定好：面片首行为 v=0；云海首行对应世界 -Z，与烘焙的光照方向一致
+    raw_texture(name, a, flip=name == 'sea')
+    print(f'[clouds] {name}', flush=True)
 
 
 # ---------------------------------------------------------------- 云海
@@ -235,5 +225,4 @@ def build():
 
 
 if __name__ == '__main__':
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     build()

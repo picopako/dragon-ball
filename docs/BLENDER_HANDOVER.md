@@ -34,8 +34,8 @@ node tests/zoom.mjs deck tower 9,303,22 0,300,0 50      # 近景截图 tests/sho
 | `build_all.py` | — | 入口；`MODULES` 列表决定可重建的模块 |
 | `common.py` | — | `Builder` 几何累积器、材质表、AO、LOD、实例副本、锚点、导出；`spire`/`belvedere` 共用构件 |
 | `textures.py` | — | 每种材质的 albedo / normal / ORM 画法，叶片图集 `CELLS` |
-| `materials.py` | `materials.glb` | 调用 `common.library()`，把全部贴图装进一个文件 |
-| `sky_clouds.py` | `public/textures/*.webp` | 云海高度与阴影、积云六向光照面片（纯 numpy） |
+| `materials.py` | `public/textures/*.ktx2`、`src/world/surfaces.json` | 调用 `common.library()` 写原始像素到 `.cache/textures`，再由 `tools/textures.mjs` 压缩 |
+| `sky_clouds.py` | `public/textures/{sea,puff_a,puff_b}.ktx2` | 云海高度与阴影、积云六向光照面片（纯 numpy） |
 | `foliage.py` | — | 棕榈、灌木、树、柏树、修剪球、草簇的生成函数 |
 | `lookout.py` | `lookout.glb` | 天神殿 |
 | `tower.py` | `tower.glb` | 卡林塔塔身 `shaft` 与观景台 `deck` |
@@ -101,7 +101,7 @@ b.build(ao=1.6); c.build()
 - 一次性颜色用 `paint` 加 `color='#rrggbb'`；`color` 也可以是 `lambda v: (r, g, b)`，此时是**线性**值，`v` 是局部坐标。
 - 最终颜色 = 贴图 albedo × 顶点色（调色板色 × `color` × AO）。所以有贴图的材质，调色板色应偏亮。
 - 顶点色必须写成渲染用颜色层。`export()` 里的 `check_colors` 会断言 `COLOR_0` 存在，缺了会直接报错。
-- 贴图**只存在 `materials.glb`**，其他 GLB 只带材质名；运行时 `Materials.get()` 按名字取。改画法后跑 `npm run models -- materials`，其他模型不用重建。
+- 贴图**只存在 `public/textures/*.ktx2`**，其他 GLB 只带材质名；运行时 `Materials.get()` 按名字取。改画法后跑 `npm run models -- materials`，其他模型不用重建。
 - UV 不手工展：`lathe` 沿圆周和弧长展开，`wall` 沿墙长展开，其余按法线盒式投影。`SIZE` 是一张贴图覆盖的米数。
 - 金饰带：`gold` 贴图上半张是卷草纹，下半张是素金；`lathe(..., band=1)` 才会用到上半张。
 - AO：`occlude()` 每顶点 20 条射线，最暗乘 0.55。它是逐顶点的，大平面顶点太稀时看不出接触阴影，要加段数。`crystal` 不参与遮挡，否则玻璃里的沙子会发灰。
@@ -283,7 +283,7 @@ TIME=42 node tests/zoom.mjs kami-front @kami 0,1.2,4.6 1.15 36 -- kami-side @kam
 | 进仓库 | 不进仓库（已在 `.gitignore`） |
 | --- | --- |
 | `src/`、`tools/blender/`、`tests/*.mjs`、配置文件 | `dist/`、`node_modules/`、`.venv*/`、`__pycache__/` |
-| `public/models/*.glb`、`public/textures/*.webp`（运行时要加载） | `tests/shots/` 全部截图，包括 `compare-*.png` |
+| `public/models/*.glb`、`public/textures/*.ktx2`、`public/basis/`（运行时要加载） | `tests/shots/` 全部截图，包括 `compare-*.png` |
 | 文档，以及 `docs/concepts/*.jpg` 五张概念图（设计输入） | `*.log`、基准原始输出、临时导出、`.DS_Store` |
 
 PR 里的效果图放外部图床，不提交。开 PR 前检查一次，应当没有输出：

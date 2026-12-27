@@ -1,6 +1,7 @@
 """程序化贴图：每种材质输出 albedo / normal / ORM（G 为粗糙度）三张，全部可平铺，纯 numpy 计算、结果可复现。
 
-贴图统一装进 public/models/materials.glb，其他模型只写材质名，运行时按名字取用，避免重复下载。
+模型文件只写材质名，运行时按名字取用，避免重复下载。这里只产出原始像素，压缩成 KTX2 由 tools/textures.mjs 完成。
+提高分辨率时图案不变：随机数的抽取次数与 n 无关，以像素计的强度和半径都按 n 与基准尺寸之比缩放。
 数组约定：形状 (n, n, c)，第 0 行为 v=0（图像底部），与 Blender 的像素顺序一致。
 画法参考概念图：手绘感的色块 + 深褐色勾缝，而不是照片质感。
 """
@@ -130,7 +131,7 @@ class Canvas:
 
 
 # ---------------------------------------------------------------- 各材质
-def tile(n=1024):
+def tile(n=2048):
     """4 米一张：混铺石板 + 深色勾缝 + 磨损污渍（概念图 04 的庭院）。"""
     rng = np.random.default_rng(11)
     x, y = grid(n)
@@ -167,7 +168,7 @@ def tile(n=1024):
     col = mix(col, rgb('#7d6a50'), grout * .92)
     h = step(.0015, .009, edge) * 5 + f1 * 2.2 + f2 * 1.2 + tilt * .8 - crack * 1.5
     rough = np.clip(.5 + .28 * f1 + .35 * grout, 0, 1)
-    return col, normal_map(h, .55), rough
+    return col, normal_map(h, .55 * 2), rough
 
 
 def stone(n=1024):
@@ -197,7 +198,7 @@ def stone(n=1024):
     return col, normal_map(h, .5), np.clip(.34 + .3 * f + .1 * vein + .4 * seam, 0, 1)
 
 
-def plaster(n=512):
+def plaster(n=1024):
     """4 米一张：手抹白灰墙，斑驳、细裂纹与淡淡的水痕；颜色由顶点色决定。"""
     rng = np.random.default_rng(13)
     f, g = fbm(n, 4, 7, rng, .6), fbm(n, 12, 5, rng)
@@ -207,10 +208,10 @@ def plaster(n=512):
     col = mix(col, rgb('#efe2cb'), step(.55, .78, g) * .28)
     col = mix(col, rgb('#b5a894'), crack * .55)
     h = f * 3 + g * 1.6 - crack * 1.6
-    return col, normal_map(h, .55), np.clip(.62 + .3 * g, 0, 1)
+    return col, normal_map(h, .55 * 2), np.clip(.62 + .3 * g, 0, 1)
 
 
-def roof(n=512):
+def roof(n=1024):
     """2 米一张：8 行鱼鳞琉璃瓦，每片中鼓、下沿有厚度和阴影。灰度，颜色由顶点色决定。"""
     rng = np.random.default_rng(14)
     x, y = grid(n)
@@ -238,12 +239,12 @@ def roof(n=512):
     shade = .62 + .3 * step(.4, 1.5, best) + .16 * tone + .08 * f
     col = np.repeat(np.clip(shade, 0, 1)[..., None], 3, -1)
     col = mix(col, col * rgb('#e8fff6'), tone)
-    seam = (1 - step(.02, .3, cavity(best, 3, 2.5) - .55))
+    seam = (1 - step(.02, .3, cavity(best, 6, 2.5) - .55))
     col = mix(col, col * .5, np.clip(lip * .75 + seam * .3, 0, 1))
-    return col, normal_map(best * 6 + f, .62), np.clip(.26 + .22 * f + .3 * lip, 0, 1)
+    return col, normal_map(best * 6 + f, .62 * 2), np.clip(.26 + .22 * f + .3 * lip, 0, 1)
 
 
-def gold(n=512):
+def gold(n=1024):
     """上半张是卷草浮雕饰带（沿 u 重复 2 组），下半张是素金。"""
     rng = np.random.default_rng(15)
     c = Canvas(n, 2, 2)
@@ -268,10 +269,10 @@ def gold(n=512):
     ink = step(.02, .28, h)
     top = mix(rgb('#bba888'), rgb('#fffaf0'), np.clip(ink * .75 + h * .25, 0, 1))
     col = np.where(plain[..., None], mix(rgb('#ece0c8'), rgb('#fffaf0'), f), top * (.88 + .2 * f)[..., None])
-    return np.clip(col, 0, 1), normal_map(np.where(plain, f * 1.2, h * 5 + f * .5), .8), np.clip(np.where(plain, .3 + .22 * f, .62 - .36 * ink), 0, 1)
+    return np.clip(col, 0, 1), normal_map(np.where(plain, f * 1.2, h * 5 + f * .5 * 2), .8), np.clip(np.where(plain, .3 + .22 * f, .62 - .36 * ink), 0, 1)
 
 
-def relief(n=1024):
+def relief(n=2048):
     """塔身浮雕：2x2 单位，两条饰带加两组拱形花格，刻痕带深色积灰（概念图 01 / 02）。"""
     rng = np.random.default_rng(16)
     c = Canvas(n, 4, 4)
@@ -302,28 +303,28 @@ def relief(n=1024):
             c.scroll(x + .5, 3.45 + s * .27, .11, -s * PI / 2, s * TAU, .022)
     h = c.a
     f, g = fbm(n, 5, 7, rng, .58), fbm(n, 20, 4, rng)
-    dust = cavity(h, 7, 1.0)
+    dust = cavity(h, 14, 1.0)
     col = mix(rgb('#d8cdb9'), rgb('#f6f1e6'), np.clip(.35 + .65 * step(.0, .5, h) + (f - .5) * .7, 0, 1))
     col = mix(col, col * rgb('#a8947a'), 1 - dust)
     outline = step(.02, .1, h) * (1 - step(.12, .4, h))
     col = mix(col, rgb('#8d7a62'), outline * .7)
     col = mix(col, col * rgb('#dccbaa'), step(.55, .75, g) * .4)
-    return col, normal_map(h * 9 + f * 1.8 + g * .8, .6), np.clip(.66 + .2 * f, 0, 1)
+    return col, normal_map(h * 9 + f * 1.8 + g * .8, .6 * 2), np.clip(.66 + .2 * f, 0, 1)
 
 
-def wood(n=512):
+def wood(n=1024):
     """1 米一张：四块竖木板。"""
     rng = np.random.default_rng(17)
     x, y = grid(n)
     # 三种尺度：细纤维、年轮条纹、宽色带，都沿板长方向拉伸，再由低频场推弯
-    grain = warp(np.repeat(noise(n, 200, rng)[:1] * .25 + noise(n, 96, rng)[:1] * .40 + noise(n, 28, rng)[:1] * .35, n, 0), (fbm(n, 3, 4, rng) - .5) * 60, 0)
+    grain = warp(np.repeat(noise(n, 200, rng)[:1] * .25 + noise(n, 96, rng)[:1] * .40 + noise(n, 28, rng)[:1] * .35, n, 0), (fbm(n, 3, 4, rng) - .5) * 120, 0)
     plank = (x * 4) % 1
     edge = np.minimum(plank, 1 - plank)
     tone = rng.random(4)[(x * 4).astype(int)]
     col = mix(rgb('#94683f'), rgb('#f4d6a8'), np.clip((grain - .5) * 1.7 + .45 + (tone - .5) * .3, 0, 1))
     seam = 1 - step(.01, .035, edge)
     col = mix(col, rgb('#4b321d'), seam * .9)
-    return col, normal_map(step(.0, .07, edge) * 4 + grain * 1.5, .6), np.clip(.55 + .3 * grain, 0, 1)
+    return col, normal_map(step(.0, .07, edge) * 4 + grain * 1.5, .6 * 2), np.clip(.55 + .3 * grain, 0, 1)
 
 
 def porcelain(n=1024):
@@ -374,19 +375,19 @@ def porcelain(n=1024):
     return col, normal_map(fbm(n, 6, 3, rng) * 2 + ink * .25, .25), .22 + .08 * fbm(n, 12, 3, rng)
 
 
-def rock(n=512):
+def rock(n=1024):
     """8 米一张：带横向层理与竖向裂隙的岩壁。"""
     rng = np.random.default_rng(18)
     x, y = grid(n)
     f, g = fbm(n, 4, 7, rng, .6), fbm(n, 10, 5, rng, .6)
-    d = (fbm(n, 3, 3, rng) - .5) * 60
+    d = (fbm(n, 3, 3, rng) - .5) * 120
     layer = warp(np.repeat(noise(n, 10, rng)[:, :1] * .55 + noise(n, 28, rng)[:, :1] * .45, n, 1), 0, d)
-    column = warp(np.repeat(noise(n, 12, rng)[:1] * .6 + noise(n, 34, rng)[:1] * .4, n, 0), (g - .5) * 70, 0)
+    column = warp(np.repeat(noise(n, 12, rng)[:1] * .6 + noise(n, 34, rng)[:1] * .4, n, 0), (g - .5) * 140, 0)
     h = layer * 4 + column * 6 + f * 5
     k = np.clip(layer * .35 + column * .45 + f * .3, 0, 1)
     col = mix(rgb('#c0a68c'), rgb('#fff1d8'), step(.25, .75, k))
     col = mix(col, rgb('#6d5a4a'), step(.62, .9, 1 - column) * step(.45, .7, g) * .8)
-    return col, normal_map(h, .7), np.full((n, n), .9, np.float32)
+    return col, normal_map(h, .7 * 2), np.full((n, n), .9, np.float32)
 
 
 def grass(n=1024):
@@ -415,6 +416,80 @@ def grass(n=1024):
         col[r, c] = c0 * (.72 + .4 * u[m])[:, None]
         h[r, c] = u[m] * 1.6 + order[k] * 2
     return np.clip(col, 0, 1), normal_map(blur(h, 1), .7), np.full((n, n), .95, np.float32)
+
+
+# ---------------------------------------------------------------- 近景细节（多种材质共用，约 0.8 米一张）
+def cells(n, count, rng):
+    """可平铺的 Worley 噪声：到最近点的距离（以格宽计）与所在格的随机值。"""
+    px, py, tone = rng.random((count, count)), rng.random((count, count)), rng.random((count, count))
+    y, x = np.mgrid[0:n, 0:n].astype(np.float32) * count / n
+    ci, cj = np.floor(x).astype(int), np.floor(y).astype(int)
+    best, ident = np.full((n, n), 9, np.float32), np.zeros((n, n), np.float32)
+    for dj in (-1, 0, 1):
+        for di in (-1, 0, 1):
+            i, j = (ci + di) % count, (cj + dj) % count
+            d = np.hypot(ci + di + px[j, i] - x, cj + dj + py[j, i] - y)
+            m = d < best
+            best[m], ident[m] = d[m], tone[j, i][m]
+    return best, ident
+
+
+def detail(h, tone, strength):
+    """RG 为法线，B 为颜色起伏（0.5 不变）。去掉大于约 3 厘米的起伏：大块斑驳由主贴图管，这里留着会显脏，还看得出重复。"""
+    n = h.shape[0]
+    h, tone = h - blur(h, n // 24), tone - blur(tone, n // 40)
+    nm = normal_map(h, strength)
+    return np.stack([nm[..., 0], nm[..., 1], np.clip(.5 + tone - tone.mean(), 0, 1)], -1)
+
+
+def grain(n=1024):
+    """石材：晶粒、针眼小孔，加几道打磨留下的浅划痕。"""
+    rng = np.random.default_rng(41)
+    _, crystal = cells(n, 110, rng)
+    d, big = cells(n, 26, rng)
+    pit = (1 - step(.05, .20, d)) * step(.55, .75, big)
+    small, keep = cells(n, 70, rng)
+    pit = np.maximum(pit, (1 - step(.08, .26, small)) * step(.72, .85, keep) * .7)
+    f = fbm(n, 12, 6, rng, .62)
+    c = Canvas(n)
+    for _ in range(70):
+        x, y, a, ln = rng.random(), rng.random(), rng.normal(.5, .5), rng.uniform(.05, .22)
+        c.stroke([(x, y), (x + ln * math.cos(a), y + ln * math.sin(a))], rng.uniform(.0008, .0018), rng.uniform(.3, .9))
+    h = f * 5 + blur(crystal, 1) * .8 - pit * 3.2 - c.a * 1.1
+    return detail(h, (f - .5) * .34 + (crystal - .5) * .07 - pit * .22 - c.a * .05, .42)
+
+
+def trowel(n=1024):
+    """灰泥：一道道抹刀弧痕，边缘略鼓，夹细砂。"""
+    rng = np.random.default_rng(42)
+    h = np.zeros((n, n), np.float32)
+    y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n
+    for _ in range(90):
+        cx, cy, a, ln, w = rng.random(), rng.random(), rng.uniform(0, PI), rng.uniform(.10, .24), rng.uniform(.025, .06)
+        dx, dy = (x - cx + .5) % 1 - .5, (y - cy + .5) % 1 - .5
+        u, v = (dx * math.cos(a) + dy * math.sin(a)) / ln, (-dx * math.sin(a) + dy * math.cos(a)) / w
+        v = v + u * u * .8
+        m = step(1, .75, np.abs(u)) * step(1, .9, np.abs(v))
+        h = h * (1 - m) + (v * .5 + rng.random() * .5 + .25 * v ** 4) * m
+    f = fbm(n, 14, 6, rng, .6)
+    sand, keep = cells(n, 90, rng)
+    speck = (1 - step(.1, .3, sand)) * step(.6, .8, keep)
+    return detail(blur(h, 1) * 3.4 + f * 4 + speck * 1.1, (h - .5) * .08 + (f - .5) * .30 - speck * .07, .42)
+
+
+def crag(n=1024):
+    """岩面：棱脊、碎裂的小面和裂缝。"""
+    rng = np.random.default_rng(43)
+    ridge = 1 - np.abs(fbm(n, 6, 6, rng, .55) - .5) * 4
+    d, tone = cells(n, 16, rng)
+    e, fine = cells(n, 44, rng)
+    f = fbm(n, 10, 6, rng, .62)
+    crack = step(.80, .97, ridge)
+    h = (tone * .8 - d) * 7 + (fine * .6 - e) * 2.4 + f * 7 - crack * 4
+    return detail(blur(h, 1), (f - .5) * .6 + (tone - .5) * .13 + (.4 - d) * .10 - crack * .24, .5)
+
+
+DETAILS = {'grain': grain, 'trowel': trowel, 'crag': crag}
 
 
 # ---------------------------------------------------------------- 叶片图集（带透明）
@@ -538,9 +613,9 @@ SURFACES = {'tile': tile, 'stone': stone, 'plaster': plaster, 'roof': roof, 'gol
 if __name__ == '__main__':          # 预览：python tools/blender/textures.py 输出目录
     import sys
     import bpy
-    names = sys.argv[2:] or [*SURFACES, 'leaf']
+    names = sys.argv[2:] or [*SURFACES, *DETAILS, 'leaf']
     for name in names:
-        maps = SURFACES[name]() if name in SURFACES else (leaf_atlas(),)
+        maps = SURFACES[name]() if name in SURFACES else (DETAILS[name]() if name in DETAILS else leaf_atlas(),)
         for tag, a in zip(('albedo', 'normal', 'rough'), maps):
             a = np.repeat(a[..., None], 3, -1) if a.ndim == 2 else a
             if a.shape[2] == 4:

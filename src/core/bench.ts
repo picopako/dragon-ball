@@ -136,6 +136,11 @@ export class Bench {
     });
     let bytes = this.world.shadowBytes;
     for (const t of seen) {
+      const { mipmaps } = t as { mipmaps?: { data?: { byteLength: number } }[] };
+      if ((t as { isCompressedTexture?: boolean }).isCompressedTexture) { // 显存里保持压缩，按各级实际字节数算
+        bytes += mipmaps!.reduce((n, m) => n + (m.data?.byteLength ?? 0), 0);
+        continue;
+      }
       const { width = 0, height = 0 } = (t.image ?? {}) as { width?: number; height?: number };
       const texel = t.type === UnsignedShort4444Type ? 2 : 4;
       bytes += width * height * texel * (t.generateMipmaps ? 4 / 3 : 1);

@@ -5,7 +5,7 @@ import { CLOUD_Y, DECK_Y, LOOKOUT_Y, VOID_ORIGIN } from '../core/config';
 import { clamp } from '../core/math';
 import type { Tier } from '../core/quality';
 import { Actor } from './actor';
-import { buildStage, type Anchor, type Materials, type ModelName, type Stage } from './assets';
+import { buildStage, duplicate, type Anchor, type Materials, type ModelName, type Stage } from './assets';
 import { Clouds } from './clouds';
 import { Impostors } from './impostors';
 import type { Sky } from './sky';
@@ -96,7 +96,7 @@ export class World {
     for (const o of [...root.children] as Mesh[]) {
       if (o.name === 'spill') continue;
       if (o.name.endsWith('_stone')) {
-        const m = (o.material as Material).clone();
+        const m = duplicate(o.material as Material);
         Object.assign(m, { transparent: true, opacity: 0.86 });
         o.material = m;
         o.renderOrder = 120; // 天穹之后，叠在倒影之上

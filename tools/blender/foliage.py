@@ -68,14 +68,21 @@ def palm(name='palm', near=True):
     b = Builder(name)
     fronds, seg = (22, 7) if near else (11, 4)
     top = 8.2
-    n = 14 if near else 5
+    rings = 17                                       # 落叶留下的一节节鳞环：每节上沿外翻，再缩回去
     pts, radii = [], []
-    for k in range(n):
-        t = k / (n - 1)
+    for t in ((k + f) / rings for k in range(rings) for f in (0, .78, .97)) if near else (0, .1, .4, .7, 1):
         pts.append((.9 * t ** 2, .15 * math.sin(t * 3), top * t))
-        radii.append(.30 - .15 * t + (.03 if k % 2 else 0) + .12 * max(0, 1 - t * 8))
-    bark = lambda v: tuple(q * (.75 + .25 * math.sin(v.z * 9)) for q in (.42, .29, .17))
-    b.tube('paint', pts, radii, 9 if near else 5, bark)
+        radii.append(.30 - .15 * t + .12 * max(0, 1 - t * 8) + ((t * rings) % 1) * .055)
+    if near:
+        pts.append((.9, .15 * math.sin(3), top))
+        radii.append(.15)
+
+    def bark(v):                                     # 凹处深、外沿浅，绕圈再带一点深浅不一
+        k = (v.z / top * rings + 1e-3) % 1 if near else .6
+        a = math.atan2(v.y, v.x - .9 * (v.z / top) ** 2)
+        tone = .52 + .62 * k + .10 * math.sin(a * 5 + int(v.z / top * rings) * 2.3)
+        return tuple(q * tone for q in (.43, .31, .19))
+    b.tube('paint', pts, radii, 10 if near else 5, bark)
     tip = Vector(pts[-1])
     rnd = random.Random(3)
     for i in range(fronds):
@@ -99,6 +106,20 @@ def palm(name='palm', near=True):
     return b.build(60, into='leaf')
 
 
+def blossom(b, c, d, r, tint):
+    """五瓣小花：每瓣一个菱形，花心亮黄，瓣尖略向后翻。"""
+    u = d.orthogonal().normalized()
+    w = d.cross(u)
+    out = lambda a, k, h: c + (u * math.cos(a) + w * math.sin(a)) * r * k + d * r * h
+    verts, faces = [c + d * r * .25], []
+    for i in range(5):
+        a = TAU * i / 5
+        n = len(verts)
+        verts += [out(a - .5, .62, .22), out(a, 1.0, .02), out(a + .5, .62, .22)]
+        faces.append((0, n, n + 1, n + 2))
+    b.add('paint', verts, faces, lambda v: (1.0, .66, .08) if (v - verts[0]).length < 1e-4 else tuple(q * (.55 + .45 * (v - c).length / r) for q in tint))
+
+
 def shrub(name='shrub', cards=30, size=.42, puffs=4):
     """带小花的圆灌木。"""
     b = Builder(name)
@@ -109,7 +130,7 @@ def shrub(name='shrub', cards=30, size=.42, puffs=4):
         for k in range(12):
             a, z = k * 2.4, rnd.uniform(.35, .95)
             p = Vector((.95 * math.cos(a) * math.sqrt(1.05 - z * z * .8), .85 * math.sin(a) * math.sqrt(1.05 - z * z * .8), .25 + z * .95))
-            b.ball('paint', p, .08, 4, 3, color=('#f3697e', '#fff3c0', '#f6a52c')[k % 3])
+            blossom(b, p, Vector((p.x, p.y, p.z - .1)).normalized(), .12, ((.90, .14, .21), (1.0, .88, .55), (.92, .38, .03))[k % 3])
     return b.build(60, into='leaf')
 
 
