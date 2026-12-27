@@ -282,7 +282,12 @@ export async function loadModels(onProgress: (ratio: number) => void) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   let done = 0;
   const entries = await Promise.all(FILES.map(async (name) => {
-    const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/${name}.glb`);
+    const response = await fetch(`${import.meta.env.BASE_URL}models/${name}.glb`);
+    if (!response.ok) throw new Error(`模型 ${name} 下载失败：${response.status}`);
+    let data = await response.arrayBuffer();
+    // 构建时压成了 gzip（tools/shrink.mjs）；开发模式是原文件
+    if (new Uint16Array(data, 0, 1)[0] === 0x8b1f) data = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    const gltf = await loader.parseAsync(data, '');
     onProgress(++done / FILES.length);
     return [name, gltf.scene] as const;
   }));

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
+import { shrinkModels } from './tools/shrink.mjs';
 import { threeMultiview } from './tools/three-multiview.mjs';
 
 // 画贴图的代码的指纹，用作浏览器缓存的名字：画法没变，发版后不用重画
@@ -12,6 +13,6 @@ export default defineConfig({
   base: './',
   define: { __PAINT__: JSON.stringify(paint.digest('hex').slice(0, 12)) },
   worker: { format: 'es' },
-  plugins: [threeMultiview()],
+  plugins: [threeMultiview(), shrinkModels()],
   build: { target: 'es2022', chunkSizeWarningLimit: 900 },
 });
