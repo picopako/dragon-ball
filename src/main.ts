@@ -8,6 +8,7 @@ import { Nimbus } from './player/nimbus';
 import { Hud } from './ui/hud';
 import { Actor } from './world/actor';
 import { loadModels, Materials } from './world/assets';
+import { BakedLight } from './world/light';
 import { Sky } from './world/sky';
 import { loadTextures } from './world/textures';
 import { World } from './world/world';
@@ -26,13 +27,13 @@ async function boot() {
   try {
     const engine = new Engine(canvas, new Quality(MOBILE));
     const tier = engine.quality.now;
-    const part = [0, 0];
+    const part = [0, 0, 0];
     const progress = (i: number) => (r: number) => { part[i] = r; hud.progress(Math.min(...part)); };
-    const [textures, models] = await Promise.all([loadTextures(engine.renderer, tier.anisotropy, progress(0)), loadModels(progress(1))]);
+    const [textures, models, light] = await Promise.all([loadTextures(engine.renderer, tier.anisotropy, progress(0)), loadModels(progress(1)), BakedLight.load(progress(2))]);
     const maps = textures.clouds;
     const sky = new Sky(engine.scene, engine.renderer, tier.shadow, maps.sea, tier.ibl);
-    const materials = new Materials(textures, tier, sky.environment);
-    const world = new World(engine.scene, sky, models, materials, tier, maps, engine.renderer, engine.quality.best.surface > 0);
+    const materials = new Materials(textures, tier, sky.environment, light);
+    const world = new World(engine.scene, sky, models, materials, tier, maps, engine.renderer, engine.quality.best.surface > 0, light);
     materials.dress(models.goku);
     const nimbus = new Nimbus(models.nimbus, new Actor(models.goku, 1.6, 0, 4), world);
     engine.scene.add(nimbus.root, nimbus.trail.mesh);
@@ -74,7 +75,7 @@ async function boot() {
     hud.ready();
     if (bench) Object.assign(window, { __bench: bench });
     // 仅 ?debug 时暴露，供 tests/walkthrough.mjs 与手动调试使用
-    if (DEBUG) Object.assign(window, { __game: { engine, world, game, input, hud, xr, studio: textures.studio } });
+    if (DEBUG) Object.assign(window, { __game: { engine, world, game, input, hud, xr, studio: textures.studio, light } });
   } catch (error) {
     console.error(error);
     hud.fail('加载失败：请确认浏览器支持 WebGL 2，然后刷新重试');

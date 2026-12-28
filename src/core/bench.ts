@@ -136,7 +136,7 @@ export class Bench {
         for (const v of values) if (v instanceof Texture) seen.add(v);
       }
     });
-    let bytes = this.world.shadowBytes + this.studio.bytes;
+    let bytes = this.world.shadowBytes + this.world.lightBytes + this.studio.bytes;
     for (const t of seen) {
       if (t instanceof ExternalTexture) continue; // 本机画的贴图已由 studio 计入
       const { mipmaps } = t as { mipmaps?: { data?: { byteLength: number } }[] };

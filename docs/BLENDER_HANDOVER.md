@@ -107,6 +107,8 @@ b.build(ao=1.6); c.build()
 - AO：`occlude()` 每顶点 20 条射线，最暗乘 0.55。它是逐顶点的，大平面顶点太稀时看不出接触阴影，要加段数。`crystal` 不参与遮挡，否则玻璃里的沙子会发灰。
 - 焊接只在同一颜色名内进行，不同颜色之间不焊，避免串色。
 
+改过 `lookout`、`tower`、`timechamber` 的造型后跑一次 `npm run light -- 模块名` 重烘间接光，否则光影对不上新造型。天神殿约需 2.5 分钟。
+
 新增一种带贴图的材质：在 `src/surface/paint.ts` 写函数并登记到 `SEEDS`、`PAINTERS` → `src/world/studio.ts` 的 `NAMES`、`src/world/textures.ts` 的 `PAINTED` → `common.py` 的 `PALETTE`、`TARGET`（如需归并）、`SIZE` 各加一项。画法要求：四边可平铺；以像素计的量按边长缩放，512 与 2048 画出同一幅图案。
 
 ## 6. 命名规则：节点名 → 运行时行为

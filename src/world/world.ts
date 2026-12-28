@@ -9,6 +9,7 @@ import { buildStage, duplicate, type Anchor, type Materials, type ModelName, typ
 import { Clouds } from './clouds';
 import { Impostors } from './impostors';
 import type { Sky } from './sky';
+import type { BakedLight } from './light';
 import { lightSpill } from './spill';
 import type { Casters } from './instances';
 import type { CloudMaps } from './textures';
@@ -49,7 +50,7 @@ export class World {
   private readonly cards: Impostors;
   private shadowDirty = true;
 
-  constructor(private readonly scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, private readonly materials: Materials, private readonly tier: Tier, maps: CloudMaps, renderer: WebGLRenderer, mirrored: boolean) {
+  constructor(private readonly scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, private readonly materials: Materials, private readonly tier: Tier, maps: CloudMaps, renderer: WebGLRenderer, mirrored: boolean, private readonly light: BakedLight) {
     this.stages = {
       lookout: buildStage(models.lookout, new Vector3(0, LOOKOUT_Y, 0), materials),
       tower: buildStage(models.tower, new Vector3(), materials),
@@ -144,10 +145,16 @@ export class World {
     return this.tier.shadow ** 2 * 4;
   }
 
+  /** 烘焙间接光占用的显存。 */
+  get lightBytes() {
+    return this.light.bytes;
+  }
+
   setRegion(region: Region, force = false) {
     if (region === this.region && !force) return;
     this.region = region;
     this.shadowDirty = true;
+    this.light.enter(region);
     const inVoid = region === 'void';
     this.outdoors.visible = !inVoid;
     this.stages.timechamber.root.visible = inVoid;
@@ -235,7 +242,10 @@ export class World {
 
     let near = Infinity;
     for (const p of this.interiors) near = Math.min(near, p.distanceTo(camera));
-    this.sky.update(camera, inVoid, cloud, clamp((16 - near) / 5, 0, 1));
+    const indoor = clamp((16 - near) / 5, 0, 1);
+    this.sky.update(camera, inVoid, cloud, indoor);
+    const deep = inVoid ? clamp((11 - this.anchors.void_exit.position.distanceTo(camera)) / 5, 0, 1) : indoor;
+    this.light.gain = 1 + 0.8 * deep;
     this.cull(view);
     return cloud;
   }

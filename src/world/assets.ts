@@ -6,8 +6,10 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Octree } from 'three/addons/math/Octree.js';
 import type { Tier } from '../core/quality';
+import { fetchPacked } from './fetch';
 import { GROUND_TOP, TRAIL, TREE_TINT } from './foliage';
 import { InstanceField } from './instances';
+import type { BakedLight } from './light';
 import type { DetailName, Surface, SurfaceName, Textures } from './textures';
 
 const FILES = [
@@ -83,7 +85,7 @@ const SHEEN = ShaderChunk.lights_lambert_pars_fragment.replace(
 export class Materials {
   private readonly table = new Map<string, Material>();
 
-  constructor(private readonly textures: Textures, private readonly tier: Tier, private readonly environment: Texture) {}
+  constructor(private readonly textures: Textures, private readonly tier: Tier, private readonly environment: Texture, private readonly light: BakedLight) {}
 
   /** 角色等非静态模型也换用共享材质。 */
   dress(model: Object3D) {
@@ -131,7 +133,13 @@ export class Materials {
     return m;
   }
 
+  /** 除最低一级外，受光的材质都用烘焙的间接光。 */
   private make(name: string): Material {
+    const m = this.paint(name);
+    return this.tier.surface && name !== 'crystal' ? this.light.apply(m) : m;
+  }
+
+  private paint(name: string): Material {
     // 发光体颜色直接来自顶点色，不参与光照；乘到 1 以上才能触发泛光
     if (name === 'glow') return new MeshBasicMaterial({ vertexColors: true, fog: true, color: new Color(2.2, 2.0, 1.7) });
     if (name === 'crystal') {
@@ -271,10 +279,11 @@ export class Materials {
   }
 }
 
-/** 复制材质。clone 不带 onBeforeCompile，要自己补上，否则细节与高光会丢。 */
+/** 复制材质。clone 不带 onBeforeCompile 与它的区分标记，要自己补上，否则细节与高光会丢。 */
 export function duplicate(m: Material) {
   const copy = m.clone();
   copy.onBeforeCompile = m.onBeforeCompile;
+  copy.customProgramCacheKey = m.customProgramCacheKey;
   return copy;
 }
 
@@ -282,11 +291,7 @@ export async function loadModels(onProgress: (ratio: number) => void) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   let done = 0;
   const entries = await Promise.all(FILES.map(async (name) => {
-    const response = await fetch(`${import.meta.env.BASE_URL}models/${name}.glb`);
-    if (!response.ok) throw new Error(`模型 ${name} 下载失败：${response.status}`);
-    let data = await response.arrayBuffer();
-    // 构建时压成了 gzip（tools/shrink.mjs）；开发模式是原文件
-    if (new Uint16Array(data, 0, 1)[0] === 0x8b1f) data = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    const data = await fetchPacked(`models/${name}.glb`);
     const gltf = await loader.parseAsync(data, '');
     onProgress(++done / FILES.length);
     return [name, gltf.scene] as const;
