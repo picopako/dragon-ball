@@ -10,7 +10,7 @@ import { checker } from './browser.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url)), shots = `${root}tests/shots/`;
 await mkdir(shots, { recursive: true });
-const server = await preview({ root, preview: { port: 4299, strictPort: false, host: '127.0.0.1' }, logLevel: 'error' });
+const server = await preview({ root, preview: { port: 4299, strictPort: false, host: process.env.HOST || '127.0.0.1' }, logLevel: 'error' });
 const browser = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }), headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--mute-audio'] });
 const { check, finish } = checker();
 const SIZE = 400;
@@ -25,6 +25,14 @@ async function enter(query) {
     device.installRuntime({ forceInstall: true });
     device.stereoEnabled = true;
     device.position.set(0, 1.6, 0);
+    // 模拟会话开始后数组图层的帧缓冲不完整（probe 16×16 通过，进入会话建立数组图层后返回不完整）
+    if (location.search.includes('broken=1')) {
+      const origCheck = WebGL2RenderingContext.prototype.checkFramebufferStatus;
+      WebGL2RenderingContext.prototype.checkFramebufferStatus = function (target) {
+        if (window.__layer?.array) return this.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+        return origCheck.call(this, target);
+      };
+    }
     // 投影层：texture-array 时两眼各占一层，否则左右并排
     const proto = XRWebGLBinding.prototype, init = proto.constructor;
     window.XRWebGLBinding = class extends init { constructor(session, gl) { super(session, gl); this.mine = { session, gl }; } };
@@ -34,11 +42,17 @@ async function enter(query) {
       gl.bindTexture(kind, colorTexture);
       if (array) gl.texStorage3D(kind, 1, colorFormat, size, size, 2);
       else gl.texStorage2D(kind, 1, colorFormat, size * 2, size);
+      let depthStencilTexture = null;
+      if (!array) {
+        depthStencilTexture = gl.createTexture();
+        gl.bindTexture(kind, depthStencilTexture);
+        gl.texStorage2D(kind, 1, gl.DEPTH_COMPONENT24, size * 2, size);
+      }
       gl.bindTexture(kind, null);
-      return (window.__layer = { array, size, colorTexture, textureWidth: array ? size : size * 2, textureHeight: size, ignoreDepthValues: true, fixedFoveation: 0 });
+      return (window.__layer = { array, size, colorTexture, depthStencilTexture, textureWidth: array ? size : size * 2, textureHeight: size, ignoreDepthValues: true, fixedFoveation: 0 });
     };
     XRWebGLBinding.prototype.getViewSubImage = (layer, view) => ({
-      colorTexture: layer.colorTexture, depthStencilTexture: null, imageIndex: layer.array && view.eye === 'right' ? 1 : 0,
+      colorTexture: layer.colorTexture, depthStencilTexture: layer.depthStencilTexture, imageIndex: layer.array && view.eye === 'right' ? 1 : 0,
       viewport: { x: !layer.array && view.eye === 'right' ? layer.size : 0, y: 0, width: layer.size, height: layer.size },
     });
     const update = XRSession.prototype.updateRenderState;
@@ -59,7 +73,7 @@ async function enter(query) {
       return { transform: real.transform, views, emulatedPosition: false };
     };
   }, SIZE);
-  await page.goto(`${server.resolvedUrls.local[0]}?debug&quality=high&${query}`);
+  await page.goto(`${(server.resolvedUrls.local[0] ?? server.resolvedUrls.network[0])}?debug&quality=high&${query}`);
   await page.waitForFunction(() => window.__game, null, { timeout: 60000 });
   await page.click('[data-el="start"]');
   await page.waitForFunction(() => window.__game.xr.active && window.__game.engine.renderer.info.render.calls > 0, null, { timeout: 60000 });
@@ -68,12 +82,12 @@ async function enter(query) {
 
 /** 停在某个机位画一帧，再用同一组相机逐眼画到普通离屏目标，比较两份像素。 */
 const compare = ([region, x, y, z, yaw]) => new Promise((done) => {
-  const { engine, world, xr } = window.__game, { renderer, scene } = engine, gl = renderer.getContext(), layer = window.__layer, { size } = layer;
+  const { engine, world, xr } = window.__game, { renderer, scene } = engine, gl = renderer.getContext(), { size } = window.__layer;
   engine.governor.sample = () => {};
-  const grab = (fb) => {
+  const grab = (fb, ox = 0) => {
     const out = new Uint8Array(size * size * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-    gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    gl.readPixels(ox, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, out);
     return out;
   };
   let frames = 0;
@@ -82,6 +96,7 @@ const compare = ([region, x, y, z, yaw]) => new Promise((done) => {
     const rig = renderer.xr.getCamera();
     if (++frames < 3) return draw();
     xr.state.draw = draw;
+    const layer = window.__layer;
     // 直接摆好两眼相机，跳过玩法逻辑
     const old = [renderer.xr.cameraAutoUpdate, rig.matrixWorld.clone(), rig.cameras.map((c) => [c.matrixWorld.clone(), c.matrixWorldInverse.clone()])];
     renderer.xr.cameraAutoUpdate = false;
@@ -95,16 +110,20 @@ const compare = ([region, x, y, z, yaw]) => new Promise((done) => {
     renderer.info.reset();
     renderer.render(scene, engine.camera);
     const calls = renderer.info.render.calls, error = gl.getError(), both = !!renderer.xr.bothEyes, eyes = [];
+    const fb = gl.createFramebuffer();
     if (layer.array) {
-      const fb = gl.createFramebuffer();
       for (let i = 0; i < 2; i++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
         gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, layer.colorTexture, 0, i);
         eyes.push(grab(fb));
       }
-      gl.deleteFramebuffer(fb);
-      renderer.state.reset();
+    } else {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, layer.colorTexture, 0);
+      eyes.push(grab(fb, 0), grab(fb, size));
     }
+    gl.deleteFramebuffer(fb);
+    renderer.state.reset();
     const target = renderer.getRenderTarget().clone();
     target.multiview = false;
     target.isXRRenderTarget = true;
@@ -147,7 +166,7 @@ const compare = ([region, x, y, z, yaw]) => new Promise((done) => {
     sheet.width = size * 2;
     sheet.height = size * 2;
     [...eyes, ...result].forEach((p, k) => sheet.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(p), size, size), (k % 2) * size, (k >> 1) * size));
-    done({ both, calls, single, error, stat, apart: apart / size / size, png: sheet.toDataURL().split(',')[1] });
+    done({ both, array: layer.array, calls, single, error, stat, apart: apart / size / size, png: sheet.toDataURL().split(',')[1] });
   };
 });
 
@@ -168,6 +187,10 @@ try {
   await off.page.close();
   const msaa = await enter(''), kept = await msaa.page.evaluate(() => ({ both: !!window.__game.engine.renderer.xr.bothEyes, array: window.__layer.array }));
   check('要抗锯齿但设备不支持双眼一次画的抗锯齿时，保留抗锯齿、照旧画两遍', !kept.both && !kept.array && msaa.errors.length === 0, msaa.errors.slice(0, 3).join('；'));
+  await msaa.page.close();
+  const broken = await enter('tweak=msaa:0&broken=1'), fbRes = await broken.page.evaluate(compare, VIEWS.庭院);
+  check('会话开始后数组图层帧缓冲不完整时，重建并排图层退回双遍且两眼画面正常', !fbRes.both && !fbRes.array && fbRes.error === 0 && broken.errors.length === 0 && fbRes.apart > 0.02 && fbRes.stat.every((x) => x.mean < 0.5 && x.off < 0.1), JSON.stringify({ ...fbRes, png: undefined, errs: broken.errors }));
+  await broken.page.close();
 } catch (e) {
   check(String(e).slice(0, 600), false);
 } finally {
