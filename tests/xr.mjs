@@ -522,9 +522,21 @@ try {
     quality.apply(0); world.restyle(); engine.draw();
     return { shadow: world.sky.sun.shadow.mapSize.x, light: !!engine.scene.environment, error: engine.renderer.getContext().getError() };
   });
+  // 白幕退场途中要换材质：先合回全白再换，停顿不能露在眼前
+  const veil = await auto.evaluate(() => {
+    const { game, world, engine } = window.__game, real = world.restyle, at = [];
+    engine.renderer.setAnimationLoop(null);
+    world.restyle = () => at.push(game.flash?.level);
+    game.flash = { level: 0.6, rising: false, action: () => undefined };
+    game.restyle();
+    for (let i = 0; i < 200 && game.flash; i++) game.updateFlash(1 / 60, 0, 0);
+    world.restyle = real;
+    return { at, over: !game.flash };
+  });
   await pico.close();
   check('认不出设备名也从中间起步，之后按实测记录走', seen.map((x) => `${x.level}/${x.scale}/${x.msaa}`).join() === '2/0.85/true,0/1/true,5/0.72/false,2/0.85/true', JSON.stringify(seen));
   check('从最低级启动再升档，角色与树也用上烘焙光', lit.steps === '5无无,0有有,5无无' && lit.error === 0, JSON.stringify(lit));
+  check('白幕退场途中换材质，会先合回全白', veil.at.join() === '1' && veil.over, JSON.stringify(veil));
   check('降到底后能升回全部效果', climb.shadow === 2048 && climb.light && climb.error === 0, JSON.stringify(climb));
   check('控制台无错误', errors.length === 0, errors.slice(0, 4).join(' | ').slice(0, 700));
 } catch (error) {

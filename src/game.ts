@@ -202,7 +202,10 @@ export class Game {
     if (f?.rising) {
       const { action } = f;
       f.action = () => { action(); this.world.restyle(); };
-    } else if (f) this.world.restyle();
+    } else if (f) { // 白幕已在退场：先合回全白再换，否则停顿露在眼前
+      f.rising = true;
+      f.action = () => this.world.restyle();
+    }
     else this.flash = { level: 0.3, rising: true, action: () => this.world.restyle() };
   }
 
