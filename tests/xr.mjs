@@ -491,6 +491,7 @@ try {
   const auto = await pico.newPage();
   auto.on('pageerror', (e) => errors.push(e.message));
   const seen = [];
+  let lit = null;
   for (const step of ['roomy', 'weak', 'forget', 'done']) {
     await auto.goto(`${url}?debug`);
     await auto.waitForFunction(() => window.__game, null, { timeout: 30000 });
@@ -502,6 +503,17 @@ try {
       if (step === 'forget') quality.constructor.save('auto');
       return got;
     }, step));
+    // 这一轮是从最低级启动的：升上去后角色与树也要用上烘焙光，降回去再关掉
+    if (step === 'forget') lit = await auto.evaluate(() => {
+      const { engine, world } = window.__game, { quality } = engine, out = [];
+      for (const level of [quality.level, 0, 5]) {
+        quality.apply(level); world.restyle(); engine.draw();
+        const used = { toon: [], leaf: [] };
+        engine.scene.traverse((o) => { if (o.isMesh) used[o.material.name]?.push(o.material.customProgramCacheKey().includes('baked')); });
+        out.push([level, ...Object.values(used).map((l) => (l.length ? (l.every(Boolean) ? '有' : l.some(Boolean) ? '混' : '无') : '空'))].join(''));
+      }
+      return { steps: out.join(), error: engine.renderer.getContext().getError() };
+    });
   }
   // 从最低级起步也能升回全部效果
   const climb = await auto.evaluate(() => {
@@ -512,6 +524,7 @@ try {
   });
   await pico.close();
   check('认不出设备名也从中间起步，之后按实测记录走', seen.map((x) => `${x.level}/${x.scale}/${x.msaa}`).join() === '2/0.85/true,0/1/true,5/0.72/false,2/0.85/true', JSON.stringify(seen));
+  check('从最低级启动再升档，角色与树也用上烘焙光', lit.steps === '5无无,0有有,5无无' && lit.error === 0, JSON.stringify(lit));
   check('降到底后能升回全部效果', climb.shadow === 2048 && climb.light && climb.error === 0, JSON.stringify(climb));
   check('控制台无错误', errors.length === 0, errors.slice(0, 4).join(' | ').slice(0, 700));
 } catch (error) {

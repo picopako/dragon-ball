@@ -100,7 +100,7 @@ export class Materials {
   restyle(scene: Object3D) {
     const swap = new Map<Material, Material>();
     for (const [name, old] of this.table) {
-      if (['glow', 'crystal', 'toon', 'leaf'].includes(name)) continue; // 这几种不分档
+      if (['glow', 'crystal', 'toon', 'leaf'].includes(name)) continue; // 这几种不分档，只重新编译
       const next = this.make(name);
       next.name = name;
       this.table.set(name, next);
@@ -136,7 +136,7 @@ export class Materials {
   /** 除最低一级外，受光的材质都用烘焙的间接光。 */
   private make(name: string): Material {
     const m = this.paint(name);
-    return this.tier.surface && name !== 'crystal' ? this.light.apply(m) : m;
+    return name === 'crystal' ? m : this.light.apply(m, () => this.tier.surface > 0);
   }
 
   private paint(name: string): Material {

@@ -85,13 +85,18 @@ export class BakedLight {
     this.uniforms.uLightGain.value = value;
   }
 
-  /** 让一种受光材质改用烘焙的间接光。 */
-  apply(m: Material) {
+  /**
+   * 让一种受光材质改用烘焙的间接光。
+   * @param on 每次编译时再问要不要用：角色与树的材质换档时不重做，只重新编译。
+   */
+  apply(m: Material, on: () => boolean) {
     if (OFF || !(m instanceof MeshLambertMaterial || m instanceof MeshStandardMaterial)) return m;
     const inner = m.onBeforeCompile;
     m.onBeforeCompile = (shader, renderer) => {
       inner.call(m, shader, renderer);
+      // 换档后可能直接复用以前编译好的着色器，那时不会再走到这里，所以不用烘焙光时也先把贴图登记上
       Object.assign(shader.uniforms, this.uniforms);
+      if (!on()) return;
       shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPlace;')
         .replace('#include <project_vertex>', /* glsl */ `#include <project_vertex>
           vec4 place = vec4(transformed, 1.0);
@@ -118,7 +123,7 @@ export class BakedLight {
           #endif`);
     };
     // three 按 onBeforeCompile 的源码区分着色器；套了一层后源码都一样，要把里层的算进去
-    m.customProgramCacheKey = () => `baked|${inner.toString()}`;
+    m.customProgramCacheKey = () => `${on() ? 'baked' : 'plain'}|${inner.toString()}`;
     return m;
   }
 }
