@@ -1,9 +1,7 @@
-// 给 three 的 WebGLRenderer 加上「一次绘制同时画两只眼」（OVR_multiview2），three 0.188 只在另一套渲染器里支持。
+// 给 three 的 WebGLRenderer 加上两项底层能力：
+//  1. 一次绘制同时画两只眼（OVR_multiview2 / OCULUS_multiview），three 0.188 只在另一套渲染器里支持；
+//  2. 单网格多区间一次提交（WEBGL_multi_draw），并同步在 renderer.info.render.segments 中记录实际提交段数。
 // 只在构建时改写源码，不动 node_modules。每处替换都必须恰好匹配一次，three 升级后对不上会直接构建失败。
-//
-// 做法：两眼的颜色缓冲是同一张数组纹理的两层；顶点着色器用 gl_ViewID_OVR 选自己那只眼的矩阵。
-// 灯光方向与法线在 three 里按「相机空间」计算，而有些头显左右眼的朝向略有不同。这里让两眼共用左眼的朝向，
-// 各用自己的位置，把朝向差并入投影矩阵：画出来的位置完全一样，灯光与法线只需算一份。
 
 /** 注入 three 模块末尾的辅助代码。 */
 const HELPERS = /* js */ `
@@ -27,7 +25,13 @@ function probeMultiview( gl, antialias ) {
 		gl.bindFramebuffer( gl.FRAMEBUFFER, framebuffer );
 		attach( gl.COLOR_ATTACHMENT0, color );
 		attach( gl.DEPTH_ATTACHMENT, depth );
-		return { framebuffer, ok: gl.checkFramebufferStatus( gl.FRAMEBUFFER ) === gl.FRAMEBUFFER_COMPLETE };
+		const ok = gl.checkFramebufferStatus( gl.FRAMEBUFFER ) === gl.FRAMEBUFFER_COMPLETE;
+		if ( ! ok ) {
+			gl.bindFramebuffer( gl.FRAMEBUFFER, null );
+			gl.deleteFramebuffer( framebuffer );
+			return { framebuffer: null, ok: false };
+		}
+		return { framebuffer, ok: true };
 	};
 	while ( gl.getError() !== gl.NO_ERROR );
 	const color = storage( gl.RGBA8, 16, 16 ), depth = storage( gl.DEPTH_COMPONENT24, 16, 16 );
@@ -35,7 +39,7 @@ function probeMultiview( gl, antialias ) {
 	const good = ok && gl.getError() === gl.NO_ERROR;
 	gl.bindFramebuffer( gl.FRAMEBUFFER, null );
 	gl.bindTexture( gl.TEXTURE_2D_ARRAY, null );
-	gl.deleteFramebuffer( framebuffer );
+	if ( framebuffer ) gl.deleteFramebuffer( framebuffer );
 	gl.deleteTexture( color );
 	gl.deleteTexture( depth );
 	if ( ! good ) return null;
@@ -48,14 +52,17 @@ function probeMultiview( gl, antialias ) {
 			if ( ! entry ) {
 				const depthTexture = image.depthStencilTexture || ( own = own || storage( gl.DEPTH_COMPONENT24, width, height ) );
 				entry = complete( image.colorTexture, depthTexture );
-				if ( ! entry.ok ) console.error( '一次画双眼的帧缓冲不完整' );
+				if ( ! entry.ok ) {
+					console.warn( '一次画双眼的帧缓冲不完整，自动退回双遍绘制' );
+					return null;
+				}
 				known.set( image.colorTexture, entry );
 				created();
 			}
 			return entry.framebuffer;
 		},
 		dispose() {
-			for ( const { framebuffer } of known.values() ) gl.deleteFramebuffer( framebuffer );
+			for ( const { framebuffer } of known.values() ) if ( framebuffer ) gl.deleteFramebuffer( framebuffer );
 			if ( own ) gl.deleteTexture( own );
 			known = new Map();
 			own = null;
@@ -103,6 +110,19 @@ function multiviewFragment( prefix ) {
 
 /** [说明, 原文, 改成]。原文里的连续空白按一个匹配。 */
 const PATCHES = [
+  ['段数统计字段', `const render = {
+		frame: 0,
+		calls: 0,
+		triangles: 0,`, `const render = {
+		frame: 0,
+		calls: 0,
+		segments: 0,
+		triangles: 0,`],
+  ['段数统计累加', 'render.calls ++;', 'render.calls ++; render.segments ++;'],
+  ['段数统计清零', `render.calls = 0;
+		render.triangles = 0;`, `render.calls = 0;
+		render.segments = 0;
+		render.triangles = 0;`],
   ['着色器前缀', `const vertexGlsl = versionString + prefixVertex + vertexShader;
 	const fragmentGlsl = versionString + prefixFragment + fragmentShader;`, `const _both = parameters.multiview === true;
 	const vertexGlsl = _both ? versionString + _eyeExtension + 'layout( num_views = 2 ) in;\\n' + multiviewVertex( prefixVertex ) + freeNames( vertexShader ) : versionString + prefixVertex + vertexShader;
@@ -138,6 +158,41 @@ const PATCHES = [
 				p_uniforms.setValue( _gl, 'modelViewMatrices', _eyes.modelView );
 
 			} else p_uniforms.setValue( _gl, 'modelViewMatrix', object.modelViewMatrix );`],
+  ['多段合批', `else if ( geometry.isInstancedBufferGeometry ) {
+
+				const maxInstanceCount = geometry._maxInstanceCount !== undefined ? geometry._maxInstanceCount : Infinity;
+				const instanceCount = Math.min( geometry.instanceCount, maxInstanceCount );
+
+				renderer.renderInstances( drawStart, drawCount, instanceCount );
+
+			} else {
+
+				renderer.render( drawStart, drawCount );
+
+			}`, `else if ( geometry.isInstancedBufferGeometry ) {
+
+				const maxInstanceCount = geometry._maxInstanceCount !== undefined ? geometry._maxInstanceCount : Infinity;
+				const instanceCount = Math.min( geometry.instanceCount, maxInstanceCount );
+
+				renderer.renderInstances( drawStart, drawCount, instanceCount );
+
+			} else if ( object._multiDrawCount !== undefined ) {
+
+				if ( object._multiDrawCount > 0 ) {
+					if ( extensions.get( 'WEBGL_multi_draw' ) ) {
+						renderer.renderMultiDraw( object._multiDrawStarts, object._multiDrawCounts, object._multiDrawCount );
+						info.render.segments += object._multiDrawCount - 1;
+					} else {
+						const _bpe = index ? attributes.get( index ).bytesPerElement : 1;
+						for ( let _i = 0; _i < object._multiDrawCount; _i ++ ) renderer.render( object._multiDrawStarts[ _i ] / _bpe, object._multiDrawCounts[ _i ] );
+					}
+				}
+
+			} else {
+
+				renderer.render( drawStart, drawCount );
+
+			}`],
   ['渲染器状态', 'function renderScene( currentRenderList, scene, camera, viewport ) {', `let _eyes = null;
 
 		function renderScene( currentRenderList, scene, camera, viewport ) {`],
@@ -165,24 +220,59 @@ const PATCHES = [
   ['会话开关', "const supportsGlBinding = typeof XRWebGLBinding !== 'undefined';", `const supportsGlBinding = typeof XRWebGLBinding !== 'undefined';
 		/** 是否请求一次画双眼；bothEyes 为本次会话实际启用的情况，null 表示仍画两遍。 */
 		this.multiview = false;
-		this.bothEyes = null;`],
+		this.bothEyes = null;
+		let fallbackToTwoPass = null;`],
   ['会话结束', 'renderer.setRenderTarget( initialRenderTarget );\n\n\t\t\tglBaseLayer = null;', `renderer.setRenderTarget( initialRenderTarget );
 			if ( scope.bothEyes !== null ) scope.bothEyes.dispose();
 			scope.bothEyes = null;
+			fallbackToTwoPass = null;
 
 			glBaseLayer = null;`],
-  ['建立图层', 'glProjLayer = glBinding.createProjectionLayer( projectionlayerInit );', `scope.bothEyes = scope.multiview === true ? probeMultiview( gl, attributes.antialias ) : null;
+  ['建立图层', 'glProjLayer = glBinding.createProjectionLayer( projectionlayerInit );', `const makeTwoPassTarget = () => Object.assign( new WebGLRenderTarget(
+						glProjLayer.textureWidth,
+						glProjLayer.textureHeight,
+						{
+							format: RGBAFormat,
+							type: UnsignedByteType,
+							depthTexture: new DepthTexture( glProjLayer.textureWidth, glProjLayer.textureHeight, depthType, undefined, undefined, undefined, undefined, undefined, undefined, depthFormat ),
+							stencilBuffer: attributes.stencil,
+							colorSpace: renderer.outputColorSpace,
+							samples: attributes.antialias ? 4 : 0,
+							resolveDepthBuffer: ( glProjLayer.ignoreDepthValues === false ),
+							resolveStencilBuffer: ( glProjLayer.ignoreDepthValues === false ),
+							storeMultisampledDepthBuffer: ( glProjLayer.ignoreDepthValues === false ),
+							storeMultisampledStencilBuffer: ( glProjLayer.ignoreDepthValues === false )
+						} ), { isXRRenderTarget: true } );
+
+					scope.bothEyes = scope.multiview === true ? probeMultiview( gl, attributes.antialias ) : null;
 
 					if ( scope.bothEyes !== null ) {
 
 						try {
 
 							glProjLayer = glBinding.createProjectionLayer( { ...projectionlayerInit, textureType: 'texture-array' } );
+							fallbackToTwoPass = () => {
+								if ( scope.bothEyes !== null ) scope.bothEyes.dispose();
+								scope.bothEyes = null;
+								glProjLayer = glBinding.createProjectionLayer( projectionlayerInit );
+								session.updateRenderState( { layers: [ glProjLayer ] } );
+								scope.setFoveation( foveation );
+								const wasPresenting = scope.isPresenting;
+								scope.isPresenting = false;
+								renderer.setPixelRatio( 1 );
+								renderer.setSize( glProjLayer.textureWidth, glProjLayer.textureHeight, false );
+								scope.isPresenting = wasPresenting;
+								if ( newRenderTarget !== null ) newRenderTarget.dispose();
+								newRenderTarget = makeTwoPassTarget();
+								renderer.state.reset();
+							};
 
 						} catch ( error ) {
 
 							console.info( '不支持数组图层，双眼各画一遍', error );
+							scope.bothEyes.dispose();
 							scope.bothEyes = null;
+							fallbackToTwoPass = null;
 
 						}
 
@@ -204,17 +294,66 @@ const PATCHES = [
 				}
 
 				newRenderTarget.isXRRenderTarget = true;`],
-  ['每帧纹理', `renderer.setRenderTargetTextures(
+  ['每帧纹理', `const glSubImage = glBinding.getViewSubImage( glProjLayer, view );
+						viewport = glSubImage.viewport;
+
+						// For side-by-side projection, we only produce a single texture for both eyes.
+						if ( i === 0 ) {
+
+							renderer.setRenderTargetTextures(
 								newRenderTarget,
 								glSubImage.colorTexture,
-								glSubImage.depthStencilTexture );`, `if ( scope.bothEyes !== null ) {
+								glSubImage.depthStencilTexture );
 
-								renderer.setRenderTargetFramebuffer( newRenderTarget, scope.bothEyes.framebuffer( glSubImage, glProjLayer.textureWidth, glProjLayer.textureHeight, () => renderer.state.reset() ) );
+							renderer.setRenderTarget( newRenderTarget );
 
-							} else renderer.setRenderTargetTextures(
-								newRenderTarget,
-								glSubImage.colorTexture,
-								glSubImage.depthStencilTexture );`],
+						}`, `let glSubImage = glBinding.getViewSubImage( glProjLayer, view );
+						viewport = glSubImage.viewport;
+
+						// For side-by-side projection, we only produce a single texture for both eyes.
+						if ( i === 0 ) {
+
+							if ( scope.bothEyes !== null ) {
+
+								const _fb = scope.bothEyes.framebuffer( glSubImage, glProjLayer.textureWidth, glProjLayer.textureHeight, () => renderer.state.reset() );
+								if ( _fb !== null ) {
+
+									renderer.setRenderTargetFramebuffer( newRenderTarget, _fb );
+									renderer.setRenderTarget( newRenderTarget );
+
+								} else if ( fallbackToTwoPass !== null ) {
+
+									fallbackToTwoPass();
+									try {
+
+										glSubImage = glBinding.getViewSubImage( glProjLayer, view );
+										viewport = glSubImage.viewport;
+										renderer.setRenderTargetTextures(
+											newRenderTarget,
+											glSubImage.colorTexture,
+											glSubImage.depthStencilTexture );
+										renderer.setRenderTarget( newRenderTarget );
+
+									} catch ( _e ) {
+
+										return;
+
+									}
+
+								}
+
+							} else {
+
+								renderer.setRenderTargetTextures(
+									newRenderTarget,
+									glSubImage.colorTexture,
+									glSubImage.depthStencilTexture );
+
+								renderer.setRenderTarget( newRenderTarget );
+
+							}
+
+						}`],
 ];
 
 const loose = (text) => new RegExp(text.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g');

@@ -46,7 +46,7 @@ console.table(variants.map((v, i) => ({
   改动: v || '（基准）', 'P25 ms': +median(p25[i]).toFixed(2), '相对基准': `${median(p25[i].map((x, r) => x / p25[0][r])).toFixed(2)}×`,
   'P25 各轮': p25[i].map((x) => x.toFixed(1)).join(' '), 'P50 中位': +median(runs[i].map((r) => mean(r.map((p) => p.costP50)))).toFixed(1), 'P95 中位': +median(runs[i].map((r) => mean(r.map((p) => p.costP95)))).toFixed(1),
   'P95 各轮': runs[i].map((r) => mean(r.map((p) => p.costP95)).toFixed(1)).join(' '), 'CPU ms': +median(runs[i].map((r) => mean(r.map((p) => p.cpu)))).toFixed(2),
-  calls: Math.max(...runs[i].flat().map((p) => p.calls)), 三角面k: Math.round(Math.max(...runs[i].flat().map((p) => p.triangles)) / 1000),
+  calls: Math.max(...runs[i].flat().map((p) => p.calls)), 段数: Math.max(...runs[i].flat().map((p) => p.segments ?? p.calls)), 三角面k: Math.round(Math.max(...runs[i].flat().map((p) => p.triangles)) / 1000),
 })));
 if (errors.size) { console.error([...errors].join('\n')); process.exit(1); }
 const f = variants.indexOf('floor');

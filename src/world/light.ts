@@ -14,7 +14,7 @@ type Name = keyof typeof STAGES;
 interface Volume {
   /** RGB 为天空的方向，A 为天空的可见比例。 */
   sky: Data3DTexture;
-  /** 周围表面反弹来的平均颜色，开方存储。 */
+  /** 周围表面反弹来的平均颜色（紧凑 RGB8，开方存储）。 */
   bounce: Data3DTexture;
   low: Vector3;
   size: Vector3;
@@ -46,7 +46,7 @@ async function load(name: Name): Promise<Volume> {
 
 /**
  * 烘焙的间接光（tools/light.mjs）：代替到处一样亮的环境光。屋檐下、拱廊里会暗下来，并染上旁边地面与墙的颜色。
- * 每像素只多取两次很小的三维贴图；角色和植物走进去也一起变化。直射光与它的影子仍是实时的。
+ * 体素盒外直接零采样跳过；露天全亮像素（open == 1）跳过第二次反弹光三维采样；顶点世界坐标与片元世界法线复用前序阶段计算结果。
  */
 export class BakedLight {
   private readonly uniforms: Record<'uSky' | 'uBounce' | 'uLightLow' | 'uLightSize' | 'uLightGain', { value: unknown }>;
@@ -69,7 +69,7 @@ export class BakedLight {
 
   /** 显存占用。 */
   get bytes() {
-    return Object.values(this.volumes).reduce((n, v) => n + v.sky.image.data!.byteLength * 2, 0);
+    return Object.values(this.volumes).reduce((n, v) => n + v.sky.image.data!.byteLength + v.bounce.image.data!.byteLength, 0);
   }
 
   enter(region: Region) {
@@ -98,29 +98,42 @@ export class BakedLight {
       Object.assign(shader.uniforms, this.uniforms);
       if (!on()) return;
       shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPlace;')
-        .replace('#include <project_vertex>', /* glsl */ `#include <project_vertex>
-          vec4 place = vec4(transformed, 1.0);
-          #ifdef USE_INSTANCING
-            place = instanceMatrix * place;
-          #endif
-          vPlace = (modelMatrix * place).xyz;`);
+        .replace('#include <worldpos_vertex>', /* glsl */ `#include <worldpos_vertex>
+          #if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined( USE_SHADOWMAP ) || defined( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
+            vPlace = worldPosition.xyz;
+          #else
+            vec4 place = vec4(transformed, 1.0);
+            #ifdef USE_INSTANCING
+              place = instanceMatrix * place;
+            #endif
+            vPlace = (modelMatrix * place).xyz;
+          #endif`);
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', /* glsl */ `#include <common>
           varying vec3 vPlace;
           uniform sampler3D uSky, uBounce;
           uniform vec3 uLightLow, uLightSize;
           uniform float uLightGain;`)
         .replace('#include <lights_fragment_maps>', /* glsl */ `#include <lights_fragment_maps>
-          vec3 outward = inverseTransformDirection(geometryNormal, viewMatrix);
+          #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM ) && defined( RE_IndirectDiffuse )
+            vec3 outward = iblWorldNormal;
+          #else
+            vec3 outward = inverseTransformDirection(geometryNormal, viewMatrix);
+          #endif
           // 往外挪半米再取，免得取到墙另一侧
           vec3 cellAt = (vPlace + outward * 0.5 - uLightLow) / uLightSize, inset = min(cellAt, 1.0 - cellAt) * uLightSize;
           float covered = saturate(min(min(inset.x, inset.y), inset.z) * 0.5);
-          vec4 skyward = texture(uSky, cellAt);
-          float open = mix(1.0, max(0.12, saturate(skyward.a + 2.0 * dot(skyward.rgb - 0.5, outward))), covered);
-          vec3 bounced = texture(uBounce, cellAt).rgb;
-          irradiance = irradiance * open + bounced * bounced * (PI * ${PEAK}.0 * uLightGain * (1.0 - open));
-          #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
-            radiance *= mix(0.3, 1.0, open);
-          #endif`);
+          if (covered > 0.0) {
+            vec4 skyward = texture(uSky, cellAt);
+            float open = mix(1.0, max(0.12, saturate(skyward.a + 2.0 * dot(skyward.rgb - 0.5, outward))), covered);
+            irradiance *= open;
+            if (open < 1.0) {
+              vec3 bounced = texture(uBounce, cellAt).rgb;
+              irradiance += bounced * bounced * (PI * ${PEAK}.0 * uLightGain * (1.0 - open));
+            }
+            #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+              radiance *= mix(0.3, 1.0, open);
+            #endif
+          }`);
     };
     // three 按 onBeforeCompile 的源码区分着色器；套了一层后源码都一样，要把里层的算进去
     m.customProgramCacheKey = () => `${on() ? 'baked' : 'plain'}|${inner.toString()}`;

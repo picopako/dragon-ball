@@ -1,6 +1,7 @@
 import {
-  BackSide, CircleGeometry, Color, DirectionalLight, FogExp2, HemisphereLight, Mesh, MeshBasicMaterial, PMREMGenerator, Scene,
-  ShaderMaterial, SphereGeometry, Vector3, type Texture, type WebGLRenderer,
+  BackSide, BufferAttribute, BufferGeometry, CircleGeometry, Color, DirectionalLight, FogExp2, HemisphereLight,
+  Matrix4, Mesh, MeshBasicMaterial, NoToneMapping, OrthographicCamera, PMREMGenerator, Scene,
+  ShaderChunk, ShaderMaterial, SphereGeometry, Vector3, WebGLRenderTarget, type Texture, type WebGLRenderer,
 } from 'three';
 import { CLOUD_Y, SUN_DIR } from '../core/config';
 import { lerp, smoothstep } from '../core/math';
@@ -22,6 +23,118 @@ const IBL_AMBIENT = 0.35;
 /** 室内没有点光源，改为提高半球光。 */
 const INDOOR = 2.9;
 
+// Three.js r188 在开启 PMREM 环境光时，仍对所有 MeshLambertMaterial 定义死代码 ENV_WORLDPOS（多插值一组 vWorldPosition 并在片元内多做一次法线逆变换与 reflect，最后因非 ENVMAP_TYPE_CUBE 直接丢弃）
+ShaderChunk.envmap_pars_vertex = ShaderChunk.envmap_pars_vertex.replace(
+  '#if defined( USE_BUMPMAP ) || defined( USE_NORMALMAP ) || defined( PHONG ) || defined( LAMBERT )',
+  '#if defined( ENVMAP_TYPE_CUBE ) && ( defined( USE_BUMPMAP ) || defined( USE_NORMALMAP ) || defined( PHONG ) || defined( LAMBERT ) )',
+);
+ShaderChunk.envmap_pars_fragment = ShaderChunk.envmap_pars_fragment.replace(
+  '#if defined( USE_BUMPMAP ) || defined( USE_NORMALMAP ) || defined( PHONG ) || defined( LAMBERT )',
+  '#if defined( ENVMAP_TYPE_CUBE ) && ( defined( USE_BUMPMAP ) || defined( USE_NORMALMAP ) || defined( PHONG ) || defined( LAMBERT ) )',
+);
+ShaderChunk.envmap_vertex = `#ifdef ENVMAP_TYPE_CUBE\n${ShaderChunk.envmap_vertex}\n#endif`;
+ShaderChunk.envmap_fragment = `#ifdef ENVMAP_TYPE_CUBE\n${ShaderChunk.envmap_fragment}\n#endif`;
+
+const ORIG_ENV_PHYSICAL = ShaderChunk.envmap_physical_pars_fragment;
+
+/**
+ * 直接从 GPU 烘焙完的 PMREM 环境贴图最高粗糙度漫反射级（ENVMAP_MAX_LOD）回读 32×16 球面采样，
+ * 投影为精确二阶球谐多项式（9 项乘加，0 次运行时立方体贴图读取），并把已算好的世界法线缓存到 iblWorldNormal 供 BakedLight 复用。
+ */
+function installPMREMSh9(renderer: WebGLRenderer, envTex: Texture) {
+  const W = 32, H = 16;
+  const maxLod = (envTex as { mipmaps?: unknown[] }).mipmaps?.length
+    ? (envTex as { mipmaps: unknown[] }).mipmaps.length - 1
+    : 8;
+  const rt = new WebGLRenderTarget(W, H, { depthBuffer: false, stencilBuffer: false });
+  const quadGeo = new BufferGeometry();
+  quadGeo.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  const quadMat = new ShaderMaterial({
+    depthTest: false,
+    depthWrite: false,
+    uniforms: { tEnv: { value: envTex }, uMaxLod: { value: maxLod } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = position.xy * 0.5 + 0.5;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform samplerCube tEnv;
+      uniform float uMaxLod;
+      varying vec2 vUv;
+      void main() {
+        float theta = (1.0 - vUv.y) * 3.141592653589793;
+        float phi = (vUv.x - 0.5) * 6.283185307179586;
+        float st = sin(theta);
+        vec3 dir = vec3(st * cos(phi), cos(theta), st * sin(phi));
+        vec3 irr = 3.141592653589793 * textureLod(tEnv, dir, uMaxLod).rgb;
+        gl_FragColor = vec4(clamp(irr * 0.25, 0.0, 1.0), 1.0);
+      }`,
+  });
+  const quadScene = new Scene();
+  quadScene.add(new Mesh(quadGeo, quadMat));
+  const prevTarget = renderer.getRenderTarget();
+  const prevTone = renderer.toneMapping;
+  renderer.toneMapping = NoToneMapping;
+  renderer.setRenderTarget(rt);
+  renderer.render(quadScene, new OrthographicCamera(-1, 1, 1, -1, 0, 1));
+  const pixels = new Uint8Array(W * H * 4);
+  renderer.readRenderTargetPixels(rt, 0, 0, W, H, pixels);
+  renderer.setRenderTarget(prevTarget);
+  renderer.toneMapping = prevTone;
+  rt.dispose();
+  quadGeo.dispose();
+  quadMat.dispose();
+
+  // 正交归一化实球谐基系数 Y_k(ω) = k_m * P_m(ω)，c_k = ∫ E(ω) Y_k(ω) dω，重建 E(n) = ∑ (c_k * k_m) * P_m(n)
+  const k0 = 0.28209479177387814;
+  const k1 = 0.4886025119029199;
+  const k2 = 1.0925484305920792;
+  const k3 = 0.31539156525252005;
+  const k4 = 0.5462742152960396;
+  const km2 = [k0 * k0, k1 * k1, k1 * k1, k1 * k1, k2 * k2, k2 * k2, k2 * k2, k3 * k3, k4 * k4];
+  const sh = Array.from({ length: 9 }, () => [0, 0, 0]);
+  const dTheta = Math.PI / H;
+  const dPhi = (2 * Math.PI) / W;
+
+  for (let iy = 0; iy < H; iy++) {
+    const v = (iy + 0.5) / H;
+    const theta = (1 - v) * Math.PI;
+    const st = Math.sin(theta), ct = Math.cos(theta);
+    const dOmega = st * dTheta * dPhi;
+    for (let ix = 0; ix < W; ix++) {
+      const u = (ix + 0.5) / W;
+      const phi = (u - 0.5) * 2 * Math.PI;
+      const x = st * Math.cos(phi), y = ct, z = st * Math.sin(phi);
+      const o = (iy * W + ix) * 4;
+      const r = (pixels[o] / 255) * 4;
+      const g = (pixels[o + 1] / 255) * 4;
+      const b = (pixels[o + 2] / 255) * 4;
+      const poly = [1, x, y, z, x * y, y * z, z * x, 3 * z * z - 1, x * x - y * y];
+      for (let m = 0; m < 9; m++) {
+        const w = poly[m] * km2[m] * dOmega;
+        sh[m][0] += r * w;
+        sh[m][1] += g * w;
+        sh[m][2] += b * w;
+      }
+    }
+  }
+
+  const v3 = (k: number) => `vec3(${sh[k].map((val) => val.toFixed(5)).join(', ')})`;
+  const shExpr = `( ${v3(0)} + ${v3(1)} * rotN.x + ${v3(2)} * rotN.y + ${v3(3)} * rotN.z`
+    + ` + ${v3(4)} * (rotN.x * rotN.y) + ${v3(5)} * (rotN.y * rotN.z) + ${v3(6)} * (rotN.z * rotN.x)`
+    + ` + ${v3(7)} * (3.0 * rotN.z * rotN.z - 1.0) + ${v3(8)} * (rotN.x * rotN.x - rotN.y * rotN.y) ) * envMapIntensity`;
+
+  ShaderChunk.envmap_physical_pars_fragment = ORIG_ENV_PHYSICAL.replace(
+    'vec3 getIBLIrradiance( const in vec3 normal ) {',
+    'vec3 iblWorldNormal;\n\tvec3 getIBLIrradiance( const in vec3 normal ) {',
+  ).replace(
+    `vec3 worldNormal = transformNormalByInverseViewMatrix( normal, viewMatrix );\n\t\t\tvec4 envMapColor = textureLod( envMap, envMapRotation * worldNormal, ENVMAP_MAX_LOD );\n\t\t\treturn PI * envMapColor.rgb * envMapIntensity;`,
+    `iblWorldNormal = transformNormalByInverseViewMatrix( normal, viewMatrix );\n\t\t\tvec3 rotN = envMapRotation * iblWorldNormal;\n\t\t\treturn max( vec3( 0.0 ), ${shExpr} );`,
+  );
+}
+
 /** 天空渐变、太阳、环境光照与雾。whiteness=1 时整个天穹化为纯白（精神时间屋）。 */
 export class Sky {
   readonly sun = new DirectionalLight('#ffefd2', SUN);
@@ -29,9 +142,10 @@ export class Sky {
   readonly casters: Casters = { center: new Vector3(), direction: new Vector3(), radius: 0 };
   private readonly hemi = new HemisphereLight('#dfe8ff', '#fff0dc', AMBIENT);
   private readonly fog = new FogExp2(HORIZON.getHex(), FOG_DENSITY);
-  /** 只给金色材质使用；哑光材质不做环境采样。 */
   readonly environment: Texture;
   private readonly dome: Mesh<SphereGeometry, ShaderMaterial>;
+  private readonly shadowCache = new Map<string, { map: NonNullable<DirectionalLight['shadow']['map']>; matrix: Matrix4 }>();
+  private activeShadowKey = '';
 
   /** @param ibl 是否用天空环境贴图给所有材质补光（High 档） */
   constructor(private readonly scene: Scene, private readonly renderer: WebGLRenderer, shadowSize: number, noise: Texture, private ibl: boolean) {
@@ -81,18 +195,68 @@ export class Sky {
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.06;
     this.environment = this.bakeEnvironment();
+    installPMREMSh9(renderer, this.environment);
     if (ibl) scene.environment = this.environment;
   }
 
-  /** 降档：关掉天光补光，缩小或关掉阴影。阴影贴图由下一次 redrawShadow 重画。 */
+  /** 降档：关掉天光补光，缩小或关掉阴影。清空已缓存的各区域静态阴影贴图。 */
   restyle(shadowSize: number, ibl: boolean) {
     this.ibl = ibl;
     this.scene.environment = ibl ? this.environment : null;
     const { shadow } = this.sun;
     this.sun.castShadow = this.renderer.shadowMap.enabled = shadowSize > 0;
     shadow.mapSize.setScalar(shadowSize || 1);
-    shadow.map?.dispose();
+    const disposed = new Set<NonNullable<DirectionalLight['shadow']['map']>>();
+    for (const { map } of this.shadowCache.values()) {
+      map.depthTexture?.dispose();
+      map.dispose();
+      disposed.add(map);
+    }
+    this.shadowCache.clear();
+    this.activeShadowKey = '';
+    if (shadow.map && !disposed.has(shadow.map)) {
+      shadow.map.depthTexture?.dispose();
+      shadow.map.dispose();
+    }
     shadow.map = null;
+  }
+
+  /** 当前已分配的阴影贴图数量（至少计 1 份供基准估算）。 */
+  get cachedShadowTargets() {
+    const activeInCache = this.sun.shadow.map ? [...this.shadowCache.values()].some((e) => e.map === this.sun.shadow.map) : true;
+    return Math.max(1, this.shadowCache.size + (activeInCache ? 0 : 1));
+  }
+
+  /**
+   * 尝试复用目标区域已烘焙好的静态阴影贴图与投影矩阵（上下穿越云海与卡林塔时零重绘开销）。
+   * force=true（如初始化、画质重编译或显式强制刷新）时丢弃该区域旧缓存并重新烘焙。
+   */
+  useCachedShadow(key: string, force: boolean): boolean {
+    const { shadow } = this.sun;
+    if (!this.sun.castShadow) return true;
+    if (this.activeShadowKey && shadow.map) {
+      this.shadowCache.set(this.activeShadowKey, { map: shadow.map, matrix: shadow.matrix.clone() });
+    }
+    if (force) {
+      const old = this.shadowCache.get(key);
+      if (old) {
+        old.map.depthTexture?.dispose();
+        old.map.dispose();
+        this.shadowCache.delete(key);
+      }
+      shadow.map = null;
+      this.activeShadowKey = key;
+      return false;
+    }
+    const hit = this.shadowCache.get(key);
+    this.activeShadowKey = key;
+    if (hit) {
+      shadow.map = hit.map;
+      shadow.matrix.copy(hit.matrix);
+      return true;
+    }
+    shadow.map = null;
+    return false;
   }
 
   /** 用天空本身生成环境贴图，让金色金属有东西可反射。 */

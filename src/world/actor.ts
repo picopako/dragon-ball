@@ -3,6 +3,7 @@ import {
   type Material,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { quantizeAttributes } from '../core/cull';
 import { damp, smoothstep, wrapAngle } from '../core/math';
 
 /** 描边在这段距离内按宽度收到零（米），不硬切，所以看不到描边突然消失。 */
@@ -24,46 +25,55 @@ const outline = () => new ShaderMaterial({
   fragmentShader: 'void main() { gl_FragColor = vec4(0.035, 0.022, 0.018, 1.0); }',
 });
 
+function makePosed<T extends Material>(source: T, uParts: { value: Matrix4[] }, count: number): T {
+  const m = source.clone() as T;
+  m.name = source.name;
+  m.onBeforeCompile = (shader, renderer) => {
+    source.onBeforeCompile(shader, renderer);
+    shader.uniforms.uParts = uParts;
+    shader.vertexShader = `attribute float part;\nuniform mat4 uParts[${count}];\n${shader.vertexShader}`
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = mat3(uParts[int(part)]) * objectNormal;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = (uParts[int(part)] * vec4(transformed, 1.0)).xyz;');
+  };
+  m.customProgramCacheKey = () => `fuse${count}|${source.customProgramCacheKey()}`;
+  return m;
+}
+
 /**
- * 把远景版的各部件并成一张网格：顶点记住自己属于哪个部件，着色器按部件矩阵摆放，动作与拆开时相同，绘制只要 1 次，描边再加 1 次。
- * 不用 SkinnedMesh：它的骨骼矩阵存在贴图里、每帧要重新上传，两次新旧对比中 P95 多数机位更差（一次东侧回望 16.7 对 10.8 ms）；改走 uniform 数组后与拆开时持平。
- * 部件网格留在场景图里只提供矩阵，不再绘制。lined 是要描边的部件，排在前面，描边取索引的前一段。
+ * 把近景或远景版的各部件并成一张网格：顶点记住自己属于哪个部件，着色器按部件矩阵摆放，
+ * 动作与拆开时完全一致，全身绘制从十余次降为 1 次（描边再加 1 次）。
  */
-function fuse(lined: Mesh[], plain: Mesh[], edge: Material, height: number) {
+function fuse(lined: Mesh[], plain: Mesh[], edge: ShaderMaterial, height: number) {
   const parts = [...lined, ...plain];
   const geometry = mergeGeometries(parts.map((mesh, id) => {
     const g = mesh.geometry.clone();
     return g.setAttribute('part', new BufferAttribute(new Float32Array(g.getAttribute('position').count).fill(id), 1));
   }));
+  quantizeAttributes(geometry);
+
   const border = new BufferGeometry();
   for (const [name, a] of Object.entries(geometry.attributes)) border.setAttribute(name, a);
   const count = lined.reduce((sum, mesh) => sum + mesh.geometry.index!.count, 0);
   border.setIndex(new BufferAttribute(geometry.index!.array.slice(0, count), 1));
-  geometry.boundingSphere = border.boundingSphere = new Sphere(new Vector3(0, height / 2, 0), height);
+  geometry.boundingSphere = border.boundingSphere = new Sphere(new Vector3(0, height / 2, 0), height * 1.15);
 
   const uParts = { value: parts.map(() => new Matrix4()) };
-  const posed = <T extends Material>(source: T): T => {
-    const m = source.clone() as T;
-    m.onBeforeCompile = (shader, renderer) => {
-      source.onBeforeCompile(shader, renderer);
-      shader.uniforms.uParts = uParts;
-      shader.vertexShader = `attribute float part;\nuniform mat4 uParts[${parts.length}];\n${shader.vertexShader}`
-        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = mat3(uParts[int(part)]) * objectNormal;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = (uParts[int(part)] * vec4(transformed, 1.0)).xyz;');
-    };
-    m.customProgramCacheKey = () => `fuse${parts.length}${source.customProgramCacheKey()}`;
-    return m;
-  };
-  const mesh = new Mesh(geometry, posed(parts[0].material as Material));
-  const line = new Mesh(border, posed(edge) as ShaderMaterial);
-  mesh.customDepthMaterial = posed(new MeshDepthMaterial());
+  const mesh = new Mesh(geometry, makePosed(parts[0].material as Material, uParts, parts.length));
+  const line = new Mesh(border, makePosed(edge, uParts, parts.length));
+  line.material.uniforms.uEdge = edge.uniforms.uEdge;
+  mesh.customDepthMaterial = makePosed(new MeshDepthMaterial(), uParts, parts.length);
   mesh.castShadow = mesh.receiveShadow = true;
+
   const inverse = new Matrix4();
-  // 描边可能先于本体绘制，两者都要更新，否则描边会慢一帧
-  mesh.onBeforeRender = line.onBeforeRender = mesh.onBeforeShadow = () => {
+  let updatedFrame = -1;
+  const syncParts = (renderer: { info: { render: { frame: number } } }) => {
+    const f = renderer.info.render.frame;
+    if (f === updatedFrame) return;
+    updatedFrame = f;
     inverse.copy(mesh.matrixWorld).invert();
-    parts.forEach((part, i) => uParts.value[i].multiplyMatrices(inverse, part.matrixWorld));
+    for (let i = 0; i < parts.length; i++) uParts.value[i].multiplyMatrices(inverse, parts[i].matrixWorld);
   };
+  mesh.onBeforeRender = line.onBeforeRender = mesh.onBeforeShadow = syncParts;
   for (const part of parts) part.visible = false;
   return { mesh, line };
 }
@@ -100,18 +110,19 @@ export class Actor {
     });
     const bare = (mesh: Mesh) => [this.parts.eyes, this.parts.mouth, this.parts.lips, this.parts.fine].includes(mesh.parent!);
     const low = meshes.filter((mesh) => mesh.name.endsWith('_far'));
-    for (const mesh of meshes) {
-      if (low.includes(mesh)) continue;
-      mesh.castShadow = mesh.receiveShadow = true;
+    const near = meshes.filter((mesh) => !low.includes(mesh));
+
+    if (near.length) {
+      const { mesh, line } = fuse(near.filter((m) => !bare(m)), near.filter(bare), this.edge, height);
+      mesh.name = near[0].name;
       this.detailed.push(mesh);
-      if (bare(mesh)) continue;
-      const line = new Mesh(mesh.geometry, this.edge);
       this.lines.push(line);
       mesh.add(line);
+      this.root.add(mesh);
     }
     if (low.length) {
       const { mesh, line } = fuse(low.filter((m) => !bare(m)), low.filter(bare), this.edge, height);
-      line.material.uniforms.uEdge = this.edge.uniforms.uEdge; // 渐隐量与近景描边共用
+      mesh.name = low[0].name;
       this.distant.push(mesh);
       this.lines.push(line);
       mesh.add(line);
@@ -159,17 +170,13 @@ export class Actor {
     this.root.rotation.y += wrapAngle(this.heading - this.root.rotation.y) * damp(4, dt);
     this.wave += (this.waving - this.wave) * damp(5, dt);
     body?.scale.set(1 + breath * 0.006, 1 + breath * 0.010, 1 + breath * 0.012);
-    // 头比胸口慢半拍，偶尔歪一下
     this.nod += (this.tilt - this.nod) * damp(4, dt);
     head?.rotation.set(Math.sin(t * 2.1 - 0.7) * 0.018 - this.nod, Math.sin(t * 0.37) * 0.10, Math.sin(t * 0.53 + 1) * 0.045);
-    // 每 3.7 秒眨一次眼，历时约 0.16 秒
     const blink = Math.abs(((t % 3.7) - 0.08) / 0.08);
     if (eyes) eyes.scale.y = blink < 1 ? Math.max(0.01, blink) : 1;
-    // 说话时两个不同频率叠加，开合才不机械
     const speak = this.talking ? Math.abs(Math.sin(t * 9) * 0.65 + Math.sin(t * 14.3) * 0.35) : 0;
     if (mouth) mouth.scale.y = this.talking ? 0.2 + 0.8 * speak : 1;
     if (lips) lips.scale.y = Math.max(0.01, speak);
-    // 哪只手挥取决于模型（卡林仙人右手拄杖），转向按枢轴所在的一侧取反
     if (arm) arm.rotation.z = -Math.sign(arm.position.x) * (breath * 0.02 + this.wave * (0.12 + Math.sin(t * 7) * 0.28));
     if (armb) armb.rotation.set(breath * 0.03, 0, -breath * 0.025);
     if (tail) tail.rotation.set(Math.sin(t * 1.3) * 0.10, Math.sin(t * 1.9) * 0.30, 0);
