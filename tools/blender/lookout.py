@@ -133,7 +133,8 @@ def floors(b):
     steps = [(49, 0)]
     for i in range(4):
         r = 49 - i * .5
-        steps += [(r, .3 * (i + 1)), (r - .5, .3 * (i + 1))]
+        steps += b.nosing(r, .3 * i, .3 * (i + 1))
+    steps.append((47, Z_MAIN))
     b.lathe('white', steps, 96)
     for r0, r1, m in ((47, 45.6, 'white'), (45.6, 9, 'tile'), (9, 8.4, 'sand'), (8.4, 0, 'tile')):
         b.lathe(m, [(r0, Z_MAIN), (r1, Z_MAIN)], 96)
@@ -257,7 +258,8 @@ def palace(b, c):
     st = [(18, Z_MAIN)]
     for i in range(4):
         r = 18 - i * .5
-        st += [(r, Z_MAIN + .3 * (i + 1)), (r - .5, Z_MAIN + .3 * (i + 1))]
+        st += b.nosing(r, Z_MAIN + .3 * i, Z_MAIN + .3 * (i + 1))
+    st.append((16, Z_POD))
     b.lathe('white', st, 96)
     b.lathe('sand', [(16, Z_POD), (15.2, Z_POD)], 96)
     b.lathe('tile', [(15.2, Z_POD), (9.4, Z_POD)], 96)

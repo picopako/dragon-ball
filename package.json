@@ -8,8 +8,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "models": "sh tools/blender/build.sh",
+    "light": "node tools/light.mjs",
     "test": "node tests/walkthrough.mjs",
     "test:xr": "node tests/xr.mjs",
+    "test:multiview": "node tests/multiview.mjs",
+    "test:textures": "node tests/textures.mjs",
     "bench": "node tests/bench.mjs",
     "regress": "node tests/cost.mjs floor",
     "compare": "node tests/compare.mjs"
@@ -20,6 +23,7 @@
   "devDependencies": {
     "@types/three": "^0.188.0",
     "iwer": "^2.10.0",
+    "ktx2-encoder": "0.6.0",
     "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"

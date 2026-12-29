@@ -333,7 +333,7 @@ try {
       return { mesh, card: world.cards.mesh.geometry.instanceCount };
     };
     const high = count();
-    engine.quality.content('low');
+    engine.quality.apply(5);
     world.restyle();
     return { holes, top, high, low: count(), bad: engine.renderer.getContext().getError() };
   });
@@ -351,7 +351,7 @@ try {
     engine.renderer.setAnimationLoop(null);
     for (let i = 0; i < 90; i++) game.update(1 / 60, i / 60); // 离开标题页
     governor.start(90);
-    for (let i = 0, last = 0; i < 6000; i++) {
+    for (let i = 0, last = governor.level; i < 6000; i++) {
       governor.sample(30);
       if (governor.level === last) continue;
       last = governor.level;
@@ -361,7 +361,7 @@ try {
     return { seen, now: document.querySelector('[data-el=pauseNow]').textContent, puffs: quality.now.puffs, reach: quality.now.reach };
   });
   await slow.screenshot({ path: `${shots}22-downgrade.png` });
-  check('降档时逐步如实提示', fall.seen.length === 5 && fall.seen.some((t) => t.includes('缩小阴影')) && fall.seen.some((t) => t.includes('关闭环境光和阴影，换用简化材质')), fall.seen.join(' / '));
+  check('降档时逐步如实提示', fall.seen.length === 5 && fall.seen.some((t) => t.includes('关闭环境光、缩小阴影')) && fall.seen.some((t) => t.includes('关闭阴影、换用简化材质')), fall.seen.join(' / '));
   check('暂停面板显示真实参数，不冒称 Low', fall.now.includes('High（已降：') && fall.now.includes('阴影关') && !fall.now.includes('Low'), fall.now);
   await slow.close();
 

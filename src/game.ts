@@ -38,6 +38,8 @@ export class Game {
   private summonT = 0;
   private insideSeconds = 0;
   private statsAt = 0;
+  /** 统计面板里的贴图进度。 */
+  textures: () => string = () => '';
   /** 头显会话；未进入全空间时 active 为 false。 */
   xr: Immersive | null = null;
   /** 按头显的宽视野裁剪（基准测试模拟双眼时使用）。 */
@@ -59,6 +61,11 @@ export class Game {
     return !!this.flash || this.mode === 'title';
   }
 
+  /** 白幕正在合上：此刻排进去的重编译会在全白时执行。 */
+  get covered() {
+    return !!this.flash?.rising;
+  }
+
   private get immersive() {
     return !!this.xr?.active;
   }
@@ -76,7 +83,7 @@ export class Game {
   menu(on: boolean) {
     if (on && (this.mode === 'title' || this.immersive)) return;
     const { quality, level } = this.engine;
-    const status = `当前实际：${quality.describe()}，${level ? `已自动降 ${level} 级` : '未降档'}`;
+    const status = `当前实际：${quality.describe()}，${level ? `自适应第 ${level} 级（0 最好）` : '全部效果'}`;
     this.input.reset();
     this.hud.pause(on, status);
     if (on) document.exitPointerLock?.(); // 菜单里要用鼠标
@@ -189,9 +196,16 @@ export class Game {
     });
   }
 
-  /** 降档换材质会重编译着色器，借短白闪遮住那一下停顿。正在传送时直接切换，画面本来就是白的。 */
+  /** 换阴影、环境光、材质会重编译着色器，借短白闪遮住那一下停顿。白幕正在合上就搭它的车。 */
   restyle() {
-    if (this.flash) this.world.restyle();
+    const f = this.flash;
+    if (f?.rising) {
+      const { action } = f;
+      f.action = () => { action(); this.world.restyle(); };
+    } else if (f) { // 白幕已在退场：先合回全白再换，否则停顿露在眼前
+      f.rising = true;
+      f.action = () => this.world.restyle();
+    }
     else this.flash = { level: 0.3, rising: true, action: () => this.world.restyle() };
   }
 
@@ -586,7 +600,7 @@ export class Game {
     if (hud.showStats && now - this.statsAt > 500) {
       this.statsAt = now;
       const { quality, level } = this.engine;
-      hud.stats(this.engine.perf.text(`画质 ${quality.describe(this.immersive)}  降档 ${this.immersive ? `${this.xr!.level}\n${this.xr!.layerText()}` : level}`));
+      hud.stats(this.engine.perf.text(`画质 ${quality.describe(this.immersive)}  自适应 ${level}/${quality.worst}  ${this.textures()}${this.immersive ? `\n${this.xr!.layerText()}` : ''}`));
     }
   }
 }

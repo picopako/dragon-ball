@@ -1,5 +1,6 @@
-import { ArrayCamera, Mesh, PerspectiveCamera, SRGBColorSpace, Texture, UnsignedShort4444Type, Vector4, WebGLRenderTarget, type Material } from 'three';
+import { ArrayCamera, ExternalTexture, Mesh, PerspectiveCamera, SRGBColorSpace, Texture, UnsignedShort4444Type, Vector4, WebGLRenderTarget, type Material } from 'three';
 import type { Game } from '../game';
+import type { Studio } from '../world/studio';
 import type { World } from '../world/world';
 import type { Engine } from './engine';
 import type { PerfReport } from './perf';
@@ -44,7 +45,7 @@ export class Bench {
   private frame = 0;
   private readonly pair: ArrayCamera | null;
 
-  constructor(private readonly engine: Engine, private readonly game: Game, private readonly world: World, stereo: boolean) {
+  constructor(private readonly engine: Engine, private readonly game: Game, private readonly world: World, stereo: boolean, private readonly studio: Studio) {
     game.benchmark();
     engine.perf.sync = true;
     engine.perf.timing = query.has('gpu');
@@ -63,6 +64,7 @@ export class Bench {
   /** 每帧逻辑之前调用：摆放机位。 */
   before() {
     if (this.done) return;
+    if (this.studio.busy(this.engine.quality.now.surface > 0)) this.frame = 0; // 等高清贴图全部就位再开始计时
     const { nimbus } = this.game;
     const [, x, y, z, yaw, pitch] = this.views[this.index % this.views.length];
     nimbus.position.set(x, y, z);
@@ -134,8 +136,14 @@ export class Bench {
         for (const v of values) if (v instanceof Texture) seen.add(v);
       }
     });
-    let bytes = this.world.shadowBytes;
+    let bytes = this.world.shadowBytes + this.world.lightBytes + this.studio.bytes;
     for (const t of seen) {
+      if (t instanceof ExternalTexture) continue; // 本机画的贴图已由 studio 计入
+      const { mipmaps } = t as { mipmaps?: { data?: { byteLength: number } }[] };
+      if ((t as { isCompressedTexture?: boolean }).isCompressedTexture) { // 显存里保持压缩，按各级实际字节数算
+        bytes += mipmaps!.reduce((n, m) => n + (m.data?.byteLength ?? 0), 0);
+        continue;
+      }
       const { width = 0, height = 0 } = (t.image ?? {}) as { width?: number; height?: number };
       const texel = t.type === UnsignedShort4444Type ? 2 : 4;
       bytes += width * height * texel * (t.generateMipmaps ? 4 / 3 : 1);

@@ -1,6 +1,9 @@
 import type { WebGLRenderer, WebGLRenderTarget } from 'three';
 import { BUDGET } from './quality';
 
+/** tools/three-multiview.mjs 给 renderer.xr 加的两个字段。 */
+export type BothEyes = WebGLRenderer['xr'] & { multiview: boolean; bothEyes: { samples: number } | null };
+
 const SIZE = 180;
 
 export interface PerfReport {
@@ -87,7 +90,8 @@ export class Perf {
     this.last = now;
     this.begun = performance.now();
     this.renderer.info.reset();
-    if (this.timing && this.timer && this.pending.length < 4) {
+    // 一次画双眼时，规范不允许同时做 GPU 计时，绘制会直接报错
+    if (this.timing && this.timer && this.pending.length < 4 && !(this.renderer.xr as BothEyes).bothEyes) {
       this.query = this.gl.createQuery();
       this.gl.beginQuery(this.timer.TIME_ELAPSED_EXT, this.query);
     }

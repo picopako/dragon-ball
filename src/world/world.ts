@@ -5,10 +5,11 @@ import { CLOUD_Y, DECK_Y, LOOKOUT_Y, VOID_ORIGIN } from '../core/config';
 import { clamp } from '../core/math';
 import type { Tier } from '../core/quality';
 import { Actor } from './actor';
-import { buildStage, type Anchor, type Materials, type ModelName, type Stage } from './assets';
+import { buildStage, duplicate, type Anchor, type Materials, type ModelName, type Stage } from './assets';
 import { Clouds } from './clouds';
 import { Impostors } from './impostors';
 import type { Sky } from './sky';
+import type { BakedLight } from './light';
 import { lightSpill } from './spill';
 import type { Casters } from './instances';
 import type { CloudMaps } from './textures';
@@ -49,7 +50,7 @@ export class World {
   private readonly cards: Impostors;
   private shadowDirty = true;
 
-  constructor(private readonly scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, private readonly materials: Materials, private readonly tier: Tier, maps: CloudMaps, renderer: WebGLRenderer) {
+  constructor(private readonly scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, private readonly materials: Materials, private readonly tier: Tier, maps: CloudMaps, renderer: WebGLRenderer, mirrored: boolean, private readonly light: BakedLight) {
     this.stages = {
       lookout: buildStage(models.lookout, new Vector3(0, LOOKOUT_Y, 0), materials),
       tower: buildStage(models.tower, new Vector3(), materials),
@@ -57,7 +58,7 @@ export class World {
       timechamber: buildStage(models.timechamber, VOID_ORIGIN, materials),
     };
     const { lookout, tower, sanctuary, timechamber } = this.stages;
-    if (!tier.surface) lookout.simplify();
+    lookout.simplify(!tier.surface);
     this.anchors = Object.assign({}, ...Object.values(this.stages).map((s) => s.anchors));
     this.colliders = [lookout, tower, sanctuary, timechamber].map((s) => s.collider);
     this.clouds = new Clouds(maps, tier);
@@ -82,7 +83,7 @@ export class World {
     timechamber.root.visible = false;
     // 前景拱门正挡在主光来路上，投影会盖住半个画面（概念图 05 的地面是亮的）
     timechamber.root.traverse((o) => { if (o.name.startsWith('gateway')) o.castShadow = false; });
-    if (tier.surface) this.mirror(timechamber.root);
+    if (mirrored) this.mirror(timechamber.root);
     this.interiors = [
       a.palace_hall.position.clone().setY(a.palace_hall.position.y + 5),
       a.chamber_lamp.position, a.annex_0.position, a.annex_1.position,
@@ -96,7 +97,7 @@ export class World {
     for (const o of [...root.children] as Mesh[]) {
       if (o.name === 'spill') continue;
       if (o.name.endsWith('_stone')) {
-        const m = (o.material as Material).clone();
+        const m = duplicate(o.material as Material);
         Object.assign(m, { transparent: true, opacity: 0.86 });
         o.material = m;
         o.renderOrder = 120; // 天穹之后，叠在倒影之上
@@ -130,11 +131,11 @@ export class World {
     return group;
   }
 
-  /** 降档后按 tier 的新参数切换环境光、阴影、材质与低模。会触发着色器重编译，须在白闪遮住画面时调用。 */
+  /** 自适应换级后按 tier 的新参数切换环境光、阴影、材质与低模。会触发着色器重编译，须在白闪遮住画面时调用。 */
   restyle() {
     this.sky.restyle(this.tier.shadow, this.tier.ibl);
     this.materials.restyle(this.scene);
-    if (!this.tier.surface) this.stages.lookout.simplify();
+    this.stages.lookout.simplify(!this.tier.surface);
     this.sky.shoot(this.cards);
     this.setRegion(this.region, true);
   }
@@ -144,10 +145,16 @@ export class World {
     return this.tier.shadow ** 2 * 4;
   }
 
+  /** 烘焙间接光占用的显存。 */
+  get lightBytes() {
+    return this.light.bytes;
+  }
+
   setRegion(region: Region, force = false) {
     if (region === this.region && !force) return;
     this.region = region;
     this.shadowDirty = true;
+    this.light.enter(region);
     const inVoid = region === 'void';
     this.outdoors.visible = !inVoid;
     this.stages.timechamber.root.visible = inVoid;
@@ -235,7 +242,10 @@ export class World {
 
     let near = Infinity;
     for (const p of this.interiors) near = Math.min(near, p.distanceTo(camera));
-    this.sky.update(camera, inVoid, cloud, clamp((16 - near) / 5, 0, 1));
+    const indoor = clamp((16 - near) / 5, 0, 1);
+    this.sky.update(camera, inVoid, cloud, indoor);
+    const deep = inVoid ? clamp((11 - this.anchors.void_exit.position.distanceTo(camera)) / 5, 0, 1) : indoor;
+    this.light.gain = 1 + 0.8 * deep;
     this.cull(view);
     return cloud;
   }

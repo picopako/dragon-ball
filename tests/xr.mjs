@@ -1,6 +1,6 @@
 // 全空间完整流程与降级链测试：用 iwer 模拟头显、手柄、手势与纯注视/头瞄，
 // 覆盖：进入全空间(local-floor)、6DoF 真实走动与下蹲、手柄摇杆/分段转身/扳机抛物线瞬移、站姿与坐姿上两组台阶、
-// 手势指地瞬移/捏合选中/掌心菜单、注视只选中不移动、输入优先级、头显降档到底不降刷新率、退出恢复。
+// 手势指地瞬移/捏合选中/掌心菜单、注视只选中不移动、输入优先级、画质自适应升降且不动刷新率、退出恢复。
 // 用法: npm run build && npm run test:xr      只验证模拟器逻辑，不能代替头显真机验收。
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -421,36 +421,55 @@ try {
   const gazeMenuOpened = await wait(() => window.__game.xr.state.menu === true, 3000);
   check('注视右下角徽记 1 秒打开控制面', gazeMenuOpened);
 
-  // 7. 头显降档：持续喂迟到的帧，参数必须真的变，刷新率与分辨率不许动，到底后停住
+  // 7. 动态自适应：喂迟到的帧逐级降，喂准时的帧逐级升回来；刷新率与分辨率全程不许动
   const fall = await run(async () => {
-    const { xr, engine, world } = window.__game, { quality, renderer } = engine, gl = renderer.getContext();
-    const session = renderer.xr.getSession(), steps = [], real = engine.onXRFrame;
-    engine.onXRFrame = () => {};
+    const { engine, world } = window.__game, { quality, renderer, governor } = engine, gl = renderer.getContext();
+    const session = renderer.xr.getSession(), real = governor.sample.bind(governor);
+    governor.sample = () => {};
     const hall = () => { let g = 0; world.outdoors.traverse((o) => { if (o.name === 'lookout_plaster') g = o.geometry.index.count / 3; }); return g; };
     const used = () => { let map = false; world.outdoors.traverse((o) => { if (o.name === 'lookout_plaster') map = !!o.material.map; }); return map; };
-    const snap = () => ({
-      label: quality.describe(true), tier: quality.actual(true), hz: session.frameRate, scale: quality.now.scale,
+    const snap = (frames) => ({
+      level: governor.level, frames, label: quality.describe(true), hz: session.frameRate, scale: quality.now.scale, fov: quality.now.foveation, puffs: quality.now.puffs,
       shadow: renderer.shadowMap.enabled ? world.sky.sun.shadow.mapSize.x : 0, light: !!engine.scene.environment, map: used(), hall: hall(),
       toast: document.querySelector('[data-el=toast]').textContent,
     });
-    steps.push(snap());
-    for (let k = 0; k < 4; k++) {
-      const was = xr.level;
-      for (let i = 0; i < 1500 && xr.level === was; i++) xr.watch(24, false);
-      if (xr.level === was) break;
-      await new Promise((r) => setTimeout(r, 1600));
-      steps.push(snap());
-    }
-    engine.onXRFrame = real;
-    return { steps, error: gl.getError() };
+    const feed = async (ms, most, out) => {
+      for (let k = 0; k < 8; k++) {
+        const was = governor.level;
+        let n = 0;
+        while (n < most && governor.level === was) { real(ms, false); n++; }
+        if (governor.level === was) break;
+        await new Promise((r) => setTimeout(r, 1600));
+        out.push(snap(n));
+      }
+      return out;
+    };
+    governor.start(90);
+    const down = await feed(24, 1500, [snap(0)]), up = await feed(1000 / 90, 6000, []);
+    governor.sample = real;
+    return { down, up, error: gl.getError() };
   });
-  const [s0, s1, s2, s3] = fall.steps;
-  console.log(fall.steps.map((x) => `      ${JSON.stringify(x)}`).join('\n'));
-  check('降档第 1 级：关环境光、阴影 2048 → 1024', s0.light && !s1.light && s0.shadow === 2048 && s1.shadow === 1024 && s1.map);
-  check('降档第 2 级：关阴影、换简化材质与低模', s2.shadow === 0 && !s2.map && s2.hall < s0.hall * 0.45, `主体 ${s0.hall} → ${s2.hall} 面（单眼）`);
-  check('到底后如实提示并停住', fall.steps.length === 4 && s3.toast.includes('已到最低画质'), s3?.toast);
-  check('降档全程不动刷新率与分辨率', fall.steps.every((x) => x.hz === s0.hz && x.scale === s0.scale), fall.steps.map((x) => `${x.hz} Hz / ${x.scale}`).join('，'));
-  check('分辨率仍是 High 时不显示成 Low', fall.steps.every((x) => x.tier === 'high'), s3.label);
+  const { down, up } = fall, s0 = down[0], end = down.at(-1), back = up.at(-1);
+  console.log([...down, ...up].map((x) => `      ${JSON.stringify(x)}`).join('\n'));
+  check('掉帧时逐级降到底，每级不超过 2 秒', down.map((x) => x.level).join() === '0,1,2,3,4,5' && down.every((x) => x.frames <= 180), down.map((x) => x.frames).join('、') + ' 帧');
+  check('先降注视点、积云与远景，光影留到后面', down.slice(0, 3).every((x) => x.light && x.shadow === 2048 && x.map) && down[2].fov === 1 && down[2].puffs === 0.6);
+  check('到底时关阴影、换简化材质与低模', end.shadow === 0 && !end.light && !end.map && end.hall < s0.hall * 0.45, `主体 ${s0.hall} → ${end.hall} 面（单眼）`);
+  check('每一级的画质标签都写明降了什么', down.slice(1).every((x) => x.label.includes('边缘清晰度降低')) && end.label.includes('阴影关') && end.label.includes('简化材质'), down[1].label);
+  check('降档时如实提示', down[3].toast.includes('关闭环境光') && down[3].toast.includes('缩小阴影') && end.toast.includes('关闭阴影') && end.toast.includes('换用简化材质'), `${down[3].toast} / ${end.toast}`);
+  check('恢复流畅后逐级升回，效果全部还原', up.map((x) => x.level).join() === '4,3,2,1,0' && ['light', 'shadow', 'map', 'hall', 'fov', 'puffs', 'label'].every((k) => back[k] === s0[k]), up.map((x) => x.frames).join('、') + ' 帧');
+  check('自适应全程不动刷新率与分辨率', [...down, ...up].every((x) => x.hz === s0.hz && x.scale === s0.scale), `${s0.hz} Hz / ${s0.scale}`);
+
+  // 假设设备只撑得住第 2 级：十分钟内不许来回跳
+  const calm = await run(() => {
+    const quality = { level: 2, worst: 5, heavy: () => false }, moves = [];
+    let frame = 0;
+    const g = new window.__game.engine.governor.constructor(quality, (to) => { quality.level = to; moves.push(frame); });
+    g.start(90);
+    let bad = 0;
+    for (; frame < 54000; frame++) { const slow = quality.level < 2; if (slow) bad++; g.sample(slow ? 22 : 11.1); }
+    return { moves: moves.length, late: moves.filter((x) => x > 27000).length, bad, level: quality.level };
+  });
+  check('撑不住的级别越试越少，不来回跳', calm.late <= 4 && calm.bad / 54000 < 0.02 && calm.level === 2, `十分钟换级 ${calm.moves} 次，后五分钟 ${calm.late} 次，掉帧时间占 ${(calm.bad / 540).toFixed(1)}%`);
 
   check('换材质与低模后 WebGL 无错误', fall.error === 0, `getError ${fall.error}`);
 
@@ -459,26 +478,66 @@ try {
   await run(() => window.__device.activeSession.end());
   check('退出后恢复网页画面与 2D HUD', await wait(() => !window.__game.xr.active && !document.querySelector('#hud').hidden && window.__game.engine.camera.aspect === 2));
   await pause(400);
-  const next = await run(() => window.__game.engine.quality.now.scale);
-  check('再次进入时才用低一档的分辨率', s0.scale === 0.85 && next === 0.72, `${s0.scale} → ${next}`);
+  const next = await run(() => {
+    const { quality } = window.__game.engine, keep = quality.level, out = [];
+    for (const [level, scale] of [[0, 0.85], [3, 0.85], [5, 0.85]]) { quality.level = level; quality.now.scale = scale; quality.settle(false); out.push(quality.now.scale); }
+    quality.level = keep; quality.now.scale = 0.85;
+    return out;
+  });
+  check('分辨率只在两次进入之间按稳定级别调整，手动选档不超过该档', next.join() === '0.85,0.8,0.72', next.join('、'));
 
-  // 9. 自动画质记住头显里降到的档位；玩家重新选择后忘掉
-  const pico = await browser.newContext({ userAgent: 'Mozilla/5.0 (Linux; Android 14; PICO Space Pro) AppleWebKit/537.36 Chrome/132 Mobile VR Safari/537.36', viewport: { width: 1000, height: 600 }, isMobile: true, hasTouch: true });
+  // 9. 机型只是起步提示：用官方的 PICO OS 6 标识，之后以实测记录为准；玩家重新选择后忘掉
+  const pico = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64; PICO 6 OS6.0.0 like Quest)', viewport: { width: 1000, height: 600 }, isMobile: true, hasTouch: true });
   const auto = await pico.newPage();
   auto.on('pageerror', (e) => errors.push(e.message));
   const seen = [];
-  for (const step of ['remember', 'forget', 'done']) {
+  let lit = null;
+  for (const step of ['roomy', 'weak', 'forget', 'done']) {
     await auto.goto(`${url}?debug`);
     await auto.waitForFunction(() => window.__game, null, { timeout: 30000 });
     seen.push(await auto.evaluate((step) => {
-      const { quality, renderer } = window.__game.engine, { tier, now } = quality;
-      if (step === 'remember') quality.remember('low');
+      const { quality, renderer } = window.__game.engine, { tier, level, now } = quality;
+      const got = { tier, level, scale: now.scale, msaa: renderer.getContext().getContextAttributes().antialias };
+      if (step === 'roomy') { quality.level = 0; quality.settle(true); }
+      if (step === 'weak') { quality.level = 5; quality.settle(false); }
       if (step === 'forget') quality.constructor.save('auto');
-      return { tier, scale: now.scale, msaa: renderer.getContext().getContextAttributes().antialias };
+      return got;
     }, step));
+    // 这一轮是从最低级启动的：升上去后角色与树也要用上烘焙光，降回去再关掉
+    if (step === 'forget') lit = await auto.evaluate(() => {
+      const { engine, world } = window.__game, { quality } = engine, out = [];
+      for (const level of [quality.level, 0, 5]) {
+        quality.apply(level); world.restyle(); engine.draw();
+        const used = { toon: [], leaf: [] };
+        engine.scene.traverse((o) => { if (o.isMesh) used[o.material.name]?.push(o.material.customProgramCacheKey().includes('baked')); });
+        out.push([level, ...Object.values(used).map((l) => (l.length ? (l.every(Boolean) ? '有' : l.some(Boolean) ? '混' : '无') : '空'))].join(''));
+      }
+      return { steps: out.join(), error: engine.renderer.getContext().getError() };
+    });
   }
+  // 从最低级起步也能升回全部效果
+  const climb = await auto.evaluate(() => {
+    const { engine, world } = window.__game, { quality } = engine;
+    quality.apply(5); world.restyle(); engine.draw();
+    quality.apply(0); world.restyle(); engine.draw();
+    return { shadow: world.sky.sun.shadow.mapSize.x, light: !!engine.scene.environment, error: engine.renderer.getContext().getError() };
+  });
+  // 白幕退场途中要换材质：先合回全白再换，停顿不能露在眼前
+  const veil = await auto.evaluate(() => {
+    const { game, world, engine } = window.__game, real = world.restyle, at = [];
+    engine.renderer.setAnimationLoop(null);
+    world.restyle = () => at.push(game.flash?.level);
+    game.flash = { level: 0.6, rising: false, action: () => undefined };
+    game.restyle();
+    for (let i = 0; i < 200 && game.flash; i++) game.updateFlash(1 / 60, 0, 0);
+    world.restyle = real;
+    return { at, over: !game.flash };
+  });
   await pico.close();
-  check('自动画质记住降到的档位，重新选择后恢复', seen.map((x) => x.tier).join() === 'high,low,high' && seen[1].scale === 0.72 && !seen[1].msaa && seen[0].msaa, JSON.stringify(seen));
+  check('认不出设备名也从中间起步，之后按实测记录走', seen.map((x) => `${x.level}/${x.scale}/${x.msaa}`).join() === '2/0.85/true,0/1/true,5/0.72/false,2/0.85/true', JSON.stringify(seen));
+  check('从最低级启动再升档，角色与树也用上烘焙光', lit.steps === '5无无,0有有,5无无' && lit.error === 0, JSON.stringify(lit));
+  check('白幕退场途中换材质，会先合回全白', veil.at.join() === '1' && veil.over, JSON.stringify(veil));
+  check('降到底后能升回全部效果', climb.shadow === 2048 && climb.light && climb.error === 0, JSON.stringify(climb));
   check('控制台无错误', errors.length === 0, errors.slice(0, 4).join(' | ').slice(0, 700));
 } catch (error) {
   check(String(error).slice(0, 400), false);

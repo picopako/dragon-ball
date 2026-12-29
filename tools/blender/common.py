@@ -38,7 +38,7 @@ def srgb(hex_color):
     return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
 
 
-# 名称: (颜色, 粗糙度, 金属度, 额外选项)。带 tex 的见 textures.py，颜色写进顶点色后与贴图相乘
+# 名称: (颜色, 粗糙度, 金属度, 额外选项)。贴图画法见 src/surface/paint.ts 与 textures.py，颜色写进顶点色后与贴图相乘
 PALETTE = {
     'wall': ('#fffaf0', .8, 0, {}),
     'white': ('#fffdf6', .7, 0, {}),
@@ -116,53 +116,22 @@ def reset():
 
 
 # ---------------------------------------------------------------- 贴图与材质
-def image(name, a, data=False):
+RAW_TEXTURES = os.path.join(ROOT, '.cache', 'textures')
+
+
+def raw_texture(name, a, flip=True):
+    """存成 8 位 RGBA 原始像素，首行为图像顶部；随后由 tools/textures.mjs 压缩成 KTX2。"""
+    os.makedirs(RAW_TEXTURES, exist_ok=True)
     h, w = a.shape[:2]
-    img = bpy.data.images.new(name, w, h, alpha=a.shape[2] == 4, is_data=data)
-    px = np.ones((h, w, 4), dtype=np.float32)
-    px[..., :a.shape[2]] = np.clip(a, 0, 1)
-    img.pixels.foreach_set(px.ravel())
-    img.pack()
-    return img
+    px = np.full((h, w, 4), 255, np.uint8)
+    px[..., :a.shape[2]] = np.round(np.clip(a, 0, 1) * 255)
+    (px[::-1] if flip else px).tofile(os.path.join(RAW_TEXTURES, f'{name}.{w}x{h}.rgba'))
 
 
 def library():
-    """materials.glb：每种贴图材质一个小方片，运行时只取其中的材质。"""
-    reset()
-    for i, name in enumerate([*textures.SURFACES, 'leaf']):
-        mat = material(name)
-        nodes, links = mat.node_tree.nodes, mat.node_tree.links
-        p = nodes.get('Principled BSDF')
-
-        def sample(a, tag, data):
-            t = nodes.new('ShaderNodeTexImage')
-            t.image = image(f'{name}_{tag}', a, data)
-            return t
-        if name == 'leaf':
-            t = sample(textures.leaf_atlas(), 'albedo', False)
-            links.new(t.outputs['Color'], p.inputs['Base Color'])
-            links.new(t.outputs['Alpha'], p.inputs['Alpha'])
-        else:
-            albedo, normal, rough = textures.SURFACES[name]()
-            links.new(sample(albedo, 'albedo', False).outputs['Color'], p.inputs['Base Color'])
-            nm = nodes.new('ShaderNodeNormalMap')
-            links.new(sample(normal, 'normal', True).outputs['Color'], nm.inputs['Color'])
-            links.new(nm.outputs['Normal'], p.inputs['Normal'])
-            # 粗糙度变化平缓，半分辨率足够；G 粗糙度、B 金属度，符合 glTF 约定
-            small = (rough[::2, ::2] + rough[1::2, ::2] + rough[::2, 1::2] + rough[1::2, 1::2]) / 4
-            metal = np.full_like(small, PALETTE[name][2] if name in PALETTE else 0)
-            split = nodes.new('ShaderNodeSeparateColor')
-            links.new(sample(np.stack([np.ones_like(small), small, metal], -1), 'orm', True).outputs['Color'], split.inputs['Color'])
-            links.new(split.outputs['Green'], p.inputs['Roughness'])
-            links.new(split.outputs['Blue'], p.inputs['Metallic'])
-        mesh = bpy.data.meshes.new(name)
-        mesh.from_pydata([(i, 0, 0), (i + .9, 0, 0), (i + .9, 0, .9), (i, 0, .9)], [], [(0, 1, 2, 3)])
-        uv = mesh.uv_layers.new(name='UVMap').data
-        for k, q in enumerate(((0, 0), (1, 0), (1, 1), (0, 1))):
-            uv[k].uv = q
-        mesh.materials.append(mat)
-        bpy.context.scene.collection.objects.link(bpy.data.objects.new(name, mesh))
-    export('materials.glb')
+    """随站点下载的材质贴图。其余材质由 src/surface/paint.ts 在用户设备上现画。"""
+    raw_texture('leaf_albedo', textures.leaf_atlas())
+    raw_texture('porcelain_albedo', textures.porcelain())
 
 
 def material(name):
@@ -265,6 +234,11 @@ class Builder:
                     faces.append([v for v, _, _ in q])
                     uvs.append([(a / seg * reps, vs[b]) for _, a, b in q])
         self.add(mat, verts, faces, color, local, uvs if unroll else None)
+
+    @staticmethod
+    def nosing(r, z0, z1):
+        """一级圆形台阶的立面：踏步边缘外挑并倒圆，下面留一道阴影线。"""
+        return [(r - .03, z0), (r - .03, z1 - .085), (r + .015, z1 - .07), (r + .03, z1 - .035), (r + .015, z1 - .008), (r - .02, z1)]
 
     def cyl(self, mat, r0, r1, z0, z1, seg=16, x=0, y=0, color=None):
         self.lathe(mat, [(0, z0), (r0, z0), (r1, z1), (0, z1)], seg, color=color,
@@ -601,8 +575,7 @@ def export(filename):
         export_vertex_color='ACTIVE', export_all_vertex_colors=False,
         export_image_format='WEBP', export_image_quality=90,
         export_meshopt_compression_enable=not RAW, export_meshopt_extension='EXT_meshopt_compression')
-    if filename != 'materials.glb':
-        check_colors(path)
+    check_colors(path)
     tris = 0
     for o in bpy.data.objects:
         if o.type == 'MESH' and not o.name.startswith('COL_'):

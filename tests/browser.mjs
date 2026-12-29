@@ -14,6 +14,22 @@ export async function open(extra = []) {
   return { browser, url: server.resolvedUrls.local[0], close: async () => { await browser.close(); await server.close(); } };
 }
 
+/** 停掉绘制，专心等本机现画的高清贴图全部就位（页面须带 ?debug）；比边画边等快。之后由调用方自己驱动绘制。 */
+export async function sharpen(page) {
+  await page.evaluate(() => {
+    const { studio, engine, world } = window.__game;
+    engine.renderer.setAnimationLoop(null);
+    const timer = setInterval(() => {
+      const wanted = engine.quality.now.surface > 0;
+      studio.tick(world.region, wanted);
+      if (studio.busy(wanted)) return;
+      clearInterval(timer);
+      window.__sharp = true;
+    }, 4);
+  });
+  await page.waitForFunction(() => window.__sharp, null, { timeout: 120000 });
+}
+
 export function checker() {
   let failed = 0;
   return {

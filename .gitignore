@@ -6,3 +6,4 @@ dist/
 .venv-tools/
 __pycache__/
 tests/shots/
+.cache/

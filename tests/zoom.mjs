@@ -2,7 +2,7 @@
 // 环境变量 TIME 指定动作时刻（秒），用来看呼吸、眨眼、摆尾
 // 角色近景：区域写 @角色（goku / upa / korin / kami），eye 写 方位角度,眼高,距离，tx 写注视高度；0 度为正面
 import { fileURLToPath } from 'node:url';
-import { open } from './browser.mjs';
+import { open, sharpen } from './browser.mjs';
 const shots = fileURLToPath(new URL('./shots/', import.meta.url));
 const jobs = process.argv.slice(2).join(' ').split(' -- ').map((s) => s.split(' '));
 const { browser, url, close } = await open();
@@ -10,8 +10,11 @@ try {
   for (const quality of new Set(jobs.map((j) => j[5] ?? 'high'))) {
     const page = await browser.newPage({ viewport: { width: 1344, height: 756 } });
     page.on('console', (m) => { if (m.type() === 'error') console.error(m.text().slice(0, 400)); });
-    await page.goto(`${url}?debug&quality=${quality}`);
+    await page.goto(`${url}?debug&quality=${quality}${process.env.QUERY ?? ''}`);
     await page.waitForFunction(() => window.__game, null, { timeout: 30000 });
+    const t = Date.now();
+    await sharpen(page);
+    console.log(`${quality}：高清贴图就位又等了 ${((Date.now() - t) / 1000).toFixed(1)} 秒`);
     for (const [name, region, eye, target, fov = '50', q = 'high'] of jobs) {
       if (q !== quality) continue;
       await page.evaluate(([region, eye, target, fov, time]) => {
