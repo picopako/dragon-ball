@@ -5,7 +5,7 @@ import {
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Octree } from 'three/addons/math/Octree.js';
-import { quantizeAttributes } from '../core/cull';
+import { quantizeAttributes, type OccluderRoom } from '../core/cull';
 import type { Tier } from '../core/quality';
 import { buildClusterSet, ClusteredMesh, type StaticPart } from './clusters';
 import { fetchPacked } from './fetch';
@@ -309,7 +309,7 @@ interface MergeGroup {
 }
 
 /** 按 Blender 脚本的命名约定拆分 GLB 场景，并将同材质静态部件与配殿室内陈设合并为粗粒度空间宏块网格。 */
-export function buildStage(source: Group, position: Vector3, materials: Materials, cellSize = 32, keepFloorSeparate = false): Stage {
+export function buildStage(source: Group, position: Vector3, materials: Materials, cellSize = 32, keepFloorSeparate = false, rooms: readonly OccluderRoom[] = []): Stage {
   source.position.copy(position);
   source.updateMatrixWorld(true);
   const colliders = new Group();
@@ -432,8 +432,8 @@ export function buildStage(source: Group, position: Vector3, materials: Material
 
   for (const group of mergedByKey.values()) {
     const isLeaf = group.material.name === 'leaf';
-    const fullSet = buildClusterSet(group.fullParts, cellSize, isLeaf);
-    const lowSet = group.hasLow ? buildClusterSet(group.lowParts, cellSize * 1.5, isLeaf) : null;
+    const fullSet = buildClusterSet(group.fullParts, cellSize, isLeaf, rooms);
+    const lowSet = group.hasLow ? buildClusterSet(group.lowParts, cellSize * 1.5, isLeaf, rooms) : null;
     const mesh = new ClusteredMesh(group.primaryName, fullSet, group.material, lowSet);
     mesh.castShadow = group.lit && group.fullParts.some((p) => p.castShadow);
     mesh.receiveShadow = group.lit;

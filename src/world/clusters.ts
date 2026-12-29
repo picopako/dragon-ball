@@ -2,7 +2,7 @@ import {
   BufferAttribute, BufferGeometry, Matrix3, Matrix4, Mesh, Sphere, Vector3,
   type Camera, type Material,
 } from 'three';
-import { FrustumSet, quantizeAttributes } from '../core/cull';
+import { FrustumSet, quantizeAttributes, type OccluderCylinder, type OccluderDisk, type OccluderRoom } from '../core/cull';
 
 export interface StaticPart {
   geometry: BufferGeometry;
@@ -44,13 +44,14 @@ function morton2D(x: number, z: number): number {
 
 /**
  * 把同材质的一组静态网格合并到单一世界坐标缓冲：
- *  - 采用粗粒度空间宏块（32～120 m），不做六向法线拆桶与运行时距离重排，让相邻可见宏块在索引缓冲中自动合并为极少数的连续区间；
+ *  - 封闭圆殿内堂单独归入各自整殿宏块（roomId = 1..N），殿外按 32～120 m 粗粒度空间宏块分桶，相邻可见宏块自动归并为极少连续绘制段；
  *  - 簇内严格保持原始 GLB meshopt 连续三角面顺序并按簇顺序线性重排顶点，供 WEBGL_multi_draw 单次提交。
  */
 export function buildClusterSet(
   parts: readonly StaticPart[],
   cellSize = 32,
   keepBark = false,
+  rooms: readonly OccluderRoom[] = [],
 ): ClusterSet {
   let totalVerts = 0;
   let totalTris = 0;
@@ -81,6 +82,7 @@ export function buildClusterSet(
   const triCast = new Uint8Array(totalTris);
 
   interface Bucket {
+    roomId: number;
     minDist: number;
     maxDist: number;
     cast: number;
@@ -165,16 +167,31 @@ export function buildClusterSet(
       const cx = (p0x + p1x + p2x) * (1 / 3);
       const cy = (p0y + p1y + p2y) * (1 / 3);
       const cz = (p0z + p1z + p2z) * (1 / 3);
-      const tMaxY = Math.max(p0y, p1y, p2y);
+      const tMinX = Math.min(p0x, p1x, p2x), tMaxX = Math.max(p0x, p1x, p2x);
+      const tMinY = Math.min(p0y, p1y, p2y), tMaxY = Math.max(p0y, p1y, p2y);
+      const tMinZ = Math.min(p0z, p1z, p2z), tMaxZ = Math.max(p0z, p1z, p2z);
+
+      // 完全落在某座单门封闭圆殿内堂的几何体按整殿独立成簇（不拆象限、不与外墙混盒），排在缓冲尾部
+      let roomId = 0;
+      for (let r = 0; r < rooms.length; r++) {
+        const rm = rooms[r];
+        if (tMinY < rm.minY || tMaxY > rm.maxY) continue;
+        const dxM = Math.max(Math.abs(tMinX - rm.cx), Math.abs(tMaxX - rm.cx));
+        const dzM = Math.max(Math.abs(tMinZ - rm.cz), Math.abs(tMaxZ - rm.cz));
+        if (dxM * dxM + dzM * dzM <= rm.rInner2) {
+          roomId = r + 1;
+          break;
+        }
+      }
 
       const stratum = tMaxY < 601.18 ? 0 : 1;
-      const gx = (Math.floor(cx * invCell) + 128) & 0xff;
-      const gy = (Math.floor(cy * invCell) + 128) & 0xff;
-      const gz = (Math.floor(cz * invCell) + 128) & 0xff;
-      const key = `${minDist}|${maxDist}|${cast}|${stratum}|${gx}|${gy}|${gz}`;
+      const gx = roomId ? 0 : (Math.floor(cx * invCell) + 128) & 0xff;
+      const gy = roomId ? 0 : (Math.floor(cy * invCell) + 128) & 0xff;
+      const gz = roomId ? 0 : (Math.floor(cz * invCell) + 128) & 0xff;
+      const key = `${roomId}|${minDist}|${maxDist}|${cast}|${stratum}|${gx}|${gy}|${gz}`;
       let entry = buckets.get(key);
       if (!entry) {
-        entry = { minDist, maxDist, cast, stratum, morton: morton2D(gx, gz), gy, list: [] };
+        entry = { roomId, minDist, maxDist, cast, stratum, morton: morton2D(gx, gz), gy, list: [] };
         buckets.set(key, entry);
       }
       entry.list.push(gt);
@@ -184,9 +201,10 @@ export function buildClusterSet(
     tOffset += triCount;
   }
 
-  // 先按距离档与阴影标记连续成段（避免近景小物件剔除后在常驻建筑区间内打洞），再按 2D Morton 空间序排列
+  // 室外常驻建筑排在索引缓冲最前并连续成片，封闭殿堂内景排在尾部以便整段剔除且不打断室外连续段
   const orderedBuckets = [...buckets.values()].sort((a, b) =>
-    (a.minDist - b.minDist)
+    (a.roomId - b.roomId)
+    || (a.minDist - b.minDist)
     || ((b.maxDist === Infinity ? 1e9 : b.maxDist) - (a.maxDist === Infinity ? 1e9 : a.maxDist))
     || (b.cast - a.cast)
     || (b.stratum - a.stratum)
@@ -326,7 +344,7 @@ export function buildClusterSet(
 }
 
 /**
- * 支持粗粒度宏块视锥剔除、相邻连续区间自动归并与 WEBGL_multi_draw 单次提交的静态网格。
+ * 支持粗粒度宏块视锥、门洞与解析遮挡剔除，相邻连续区间自动归并的静态网格。
  */
 export class ClusteredMesh extends Mesh {
   _multiDrawStarts: Int32Array;
@@ -413,10 +431,12 @@ export class ClusteredMesh extends Mesh {
     this.camCount = this._multiDrawCount = 1;
   }
 
-  /** 按索引顺序线性扫描几十个粗粒度宏块，相邻可见宏块自动合并为单一连续绘制段。 */
   cullCamera(
     frustum: FrustumSet,
     reach: number,
+    disks: readonly OccluderDisk[],
+    cylinders: readonly OccluderCylinder[],
+    rooms: readonly OccluderRoom[],
     keepVisibleForShadow: boolean,
   ) {
     const { active, camStarts, camCounts } = this;
@@ -428,6 +448,7 @@ export class ClusteredMesh extends Mesh {
     }
 
     const ex = frustum.cx, ey = frustum.cy, ez = frustum.cz;
+    const hasOcc = disks.length > 0 || cylinders.length > 0 || rooms.length > 0;
     let out = 0;
 
     for (let c = 0; c < count; c++) {
@@ -449,7 +470,10 @@ export class ClusteredMesh extends Mesh {
 
       if (!frustum.intersectsSphere(cx, cy, cz, r)) continue;
       const bo = c * 6;
-      if (!frustum.intersectsBox(boxes[bo], boxes[bo + 1], boxes[bo + 2], boxes[bo + 3], boxes[bo + 4], boxes[bo + 5])) continue;
+      const minX = boxes[bo], minY = boxes[bo + 1], minZ = boxes[bo + 2];
+      const maxX = boxes[bo + 3], maxY = boxes[bo + 4], maxZ = boxes[bo + 5];
+      if (!frustum.intersectsBox(minX, minY, minZ, maxX, maxY, maxZ)) continue;
+      if (hasOcc && frustum.isOccluded(minX, minY, minZ, maxX, maxY, maxZ, disks, cylinders, rooms)) continue;
 
       const start = byteStarts[c], len = indexCounts[c];
       if (out > 0 && camStarts[out - 1] + camCounts[out - 1] * bytesPerIndex === start) {
