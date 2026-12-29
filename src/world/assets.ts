@@ -5,10 +5,12 @@ import {
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Octree } from 'three/addons/math/Octree.js';
+import { quantizeAttributes } from '../core/cull';
 import type { Tier } from '../core/quality';
+import { buildClusterSet, ClusteredMesh, type StaticPart } from './clusters';
 import { fetchPacked } from './fetch';
 import { GROUND_TOP, TRAIL, TREE_TINT } from './foliage';
-import { InstanceField } from './instances';
+import { InstanceField, RANGES } from './instances';
 import type { BakedLight } from './light';
 import type { DetailName, Surface, SurfaceName, Textures } from './textures';
 
@@ -23,12 +25,13 @@ export interface Anchor {
   heading: number;
 }
 
-/** 一个放置到世界中的静态场景：可见网格、实例集合、碰撞八叉树与锚点。 */
+/** 一个放置到世界中的静态场景：可见网格、粗粒度空间宏块网格、实例集合、碰撞八叉树与锚点。 */
 export interface Stage {
   root: Group;
   /** 整座建筑的远景替身（可选）。 */
   far: Mesh | null;
   fields: InstanceField[];
+  clustered: ClusteredMesh[];
   /** 换上低模（顶点色材质那一档用）。只有整块网格需要，实例化物件靠距离切换。 */
   simplify(on: boolean): void;
   collider: Octree;
@@ -69,7 +72,7 @@ const FINISH: Partial<Record<SurfaceName, Finish>> = {
 /** 细节层在这个距离（米）之间淡出：再远就小于一个像素，只剩主贴图。 */
 const DETAIL_NEAR = 4, DETAIL_FAR = 14;
 
-/** 漫反射之外加一层日光高光；方向光颜色已乘过阴影，所以影子里没有高光。 */
+/** 漫反射之外加一层日光高光。用阳光本身的颜色与阴影，所以屋檐下自然没有；掠射角略亮一点，水磨地面才润。 */
 const SHEEN = ShaderChunk.lights_lambert_pars_fragment.replace(
   'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
   `reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
@@ -93,10 +96,7 @@ export class Materials {
     return model;
   }
 
-  /**
-   * 自适应换级：按当前参数重做材质，并把场景里正在用的旧材质换掉。
-   * 环境光与阴影开关会改变着色器，所以没换的材质也要重新编译。
-   */
+  /** 自适应换级：按当前参数重做材质，并把场景里正在用的旧材质一并换掉。 */
   restyle(scene: Object3D) {
     const swap = new Map<Material, Material>();
     for (const [name, old] of this.table) {
@@ -140,10 +140,8 @@ export class Materials {
   }
 
   private paint(name: string): Material {
-    // 发光体颜色直接来自顶点色，不参与光照；乘到 1 以上才能触发泛光
     if (name === 'glow') return new MeshBasicMaterial({ vertexColors: true, fog: true, color: new Color(2.2, 2.0, 1.7) });
     if (name === 'crystal') {
-      // 玻璃：正对处几乎全透，不给沙子蒙灰；越靠轮廓越实，瓶身才看得出来
       const glass = new MeshStandardMaterial({ color: '#8fc4ec', roughness: 0.04, envMap: this.environment, envMapIntensity: 0.8, transparent: true, opacity: 1, depthWrite: false });
       glass.onBeforeCompile = (shader) => {
         shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>',
@@ -161,11 +159,10 @@ export class Materials {
         ...(surface ? { map: t!.map, normalMap: t!.normalMap, roughnessMap: t!.ormMap, metalnessMap: t!.ormMap } : { roughness: 0.4, metalness: 0.75 }),
       });
     }
-    if (name === 'porcelain') {                  // 釉面：低粗糙度，高光来自天光环境贴图
+    if (name === 'porcelain') {
       if (!surface) return new MeshLambertMaterial({ vertexColors: true, map: t!.map });
       const m = this.tier.ibl ? new MeshStandardMaterial({ vertexColors: true, map: t!.map, roughness: 0.25, envMap: this.environment, envMapIntensity: 1.0 })
         : new MeshLambertMaterial({ vertexColors: true, map: t!.map });
-      // 殿内没有直射光，补一个来自头顶吊灯方向的高光点，釉面才亮
       m.onBeforeCompile = (shader) => {
         shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
           vec3 lampHalf = normalize(normalize(vViewPosition) + normalize((viewMatrix * vec4(-0.45, 0.85, 0.35, 0.0)).xyz));
@@ -182,7 +179,6 @@ export class Materials {
     return new MeshLambertMaterial({ vertexColors: true, ...(name === 'tile' ? { map: t.map } : { color: t.average }) });
   }
 
-  /** 近处叠加细节，并给漫反射材质加日光高光。差异全走 uniform 与 defines，着色器按有无细节只编译两种。 */
   private finish(m: MeshLambertMaterial | MeshStandardMaterial, name: string) {
     const look = FINISH[name as SurfaceName];
     if (!look) return m;
@@ -205,7 +201,8 @@ export class Materials {
         .replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
           #ifdef FINE
             vec2 fineUv = vMapUv * uFineLook.x;
-            vec3 fine = (vec3(texture2D(uFine, fineUv).rg, texture2D(uTone, fineUv).r) - 0.5) * (1.0 - smoothstep(${DETAIL_NEAR}.0, ${DETAIL_FAR}.0, length(vViewPosition)));
+            float fineFade = 1.0 - smoothstep(${DETAIL_NEAR}.0, ${DETAIL_FAR}.0, length(vViewPosition));
+            vec3 fine = (vec3(texture2D(uFine, fineUv).rg, texture2D(uTone, fineUv).r) - 0.5) * fineFade;
             diffuseColor.rgb *= 1.0 + 2.0 * fine.b * uFineLook.y;
           #endif`)
         .replace('#include <normal_fragment_maps>', ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', /* glsl */ `mapN.xy *= normalScale;
@@ -217,7 +214,6 @@ export class Materials {
     return m;
   }
 
-  /** 角色：两段式赛璐珞明暗，天光仍走环境贴图，所以和场景在同一光照里。 */
   private toon() {
     const m = new MeshLambertMaterial({ vertexColors: true });
     m.onBeforeCompile = (shader) => {
@@ -226,7 +222,6 @@ export class Materials {
     return m;
   }
 
-  /** 草地：天神殿的草坪照常，圣地地面另加小径与远处淡出（见 foliage.ts）。 */
   private grass(t: Surface) {
     const { surface } = this.tier;
     const m = surface === 2 ? new MeshStandardMaterial({ vertexColors: true, map: t.map, normalMap: t.normalMap, roughness: 0.95 })
@@ -243,12 +238,12 @@ export class Materials {
           #ifdef USE_MAP
             away = smoothstep(10.0, 65.0, length(vViewPosition)) * step(vGround.y, ${GROUND_TOP}.0);
             vec3 blade = texture2D(map, vMapUv).rgb;
-            rough = clamp(0.5 + (blade.g / uPlain.g - 1.0) * 0.6, 0.0, 1.0);
             float broad = texture2D(map, vMapUv * 0.043).g / uPlain.g;
+            rough = clamp(0.5 + (blade.g / uPlain.g - 1.0) * 0.6, 0.0, 1.0);
             diffuseColor.rgb *= mix(blade, uPlain * mix(1.0, broad, 0.3), away);
           #endif`)
         .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.34, 0.17) * (0.8 + 0.4 * rough), trail(vGround, rough) * 0.9);`)
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.34, 0.17) * (0.8 + 0.4 * rough), trail(vGround, rough) * 0.9 * step(vGround.y, ${GROUND_TOP}.0));`)
         .replace('#include <normal_fragment_maps>', ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (1.0 - away);'));
     };
     return m;
@@ -260,12 +255,15 @@ export class Materials {
     m.onBeforeCompile = (shader) => {
       shader.uniforms.uFine = { value: this.textures.details.crag.normal };
       shader.uniforms.uTone = { value: this.textures.details.crag.tone };
-      shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vBark;\n${TREE_TINT}`)
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBark = position;').replace('#include <color_vertex>', `#include <color_vertex>
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\nattribute vec3 aBark;\n#ifndef USE_INSTANCING\nattribute vec3 aOrigin;\n#endif\nvarying vec3 vBark;\n${TREE_TINT}`)
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBark = aBark;')
+        .replace('#include <color_vertex>', `#include <color_vertex>
         #ifdef USE_INSTANCING
           if (instanceMatrix[3].y < ${GROUND_TOP}.0) vColor.rgb *= treeTint(instanceMatrix[3].xz);
+        #else
+          if (aOrigin.y < ${GROUND_TOP}.0) vColor.rgb *= treeTint(aOrigin.xz);
         #endif`);
-      // 枝干取图集里的纯白格：只有这些像素去采样细节贴图，竖向拉长成树皮的纤维
       shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', LEAF_NORMAL)
         .replace('#include <common>', '#include <common>\nvarying vec3 vBark;\nuniform sampler2D uFine, uTone;')
         .replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
@@ -299,11 +297,19 @@ export async function loadModels(onProgress: (ratio: number) => void) {
   return Object.fromEntries(entries) as Record<ModelName, Group>;
 }
 
-/** 去掉导出时追加的序号，得到建模脚本里的原名。 */
 const baseName = (o: Object3D) => o.name.replace(/[._]?\d+$/, '');
 
-/** 按 Blender 脚本的命名约定拆分 GLB 场景。 */
-export function buildStage(source: Group, position: Vector3, materials: Materials): Stage {
+interface MergeGroup {
+  primaryName: string;
+  material: Material;
+  lit: boolean;
+  fullParts: StaticPart[];
+  lowParts: StaticPart[];
+  hasLow: boolean;
+}
+
+/** 按 Blender 脚本的命名约定拆分 GLB 场景，并将同材质静态部件与配殿室内陈设合并为粗粒度空间宏块网格。 */
+export function buildStage(source: Group, position: Vector3, materials: Materials, cellSize = 32, keepFloorSeparate = false): Stage {
   source.position.copy(position);
   source.updateMatrixWorld(true);
   const colliders = new Group();
@@ -328,7 +334,6 @@ export function buildStage(source: Group, position: Vector3, materials: Material
     }
   });
 
-  // 碰撞体脱离原层级，用世界矩阵还原后再建八叉树
   for (const o of found) {
     const world = o.matrixWorld.clone();
     o.removeFromParent();
@@ -340,39 +345,116 @@ export function buildStage(source: Group, position: Vector3, materials: Material
 
   const root = new Group();
   const fields: InstanceField[] = [];
-  const simpler: [Mesh, BufferGeometry, BufferGeometry][] = [];
+  const clustered: ClusteredMesh[] = [];
+  const mergedByKey = new Map<string, MergeGroup>();
+
+  const ensureBarkAttr = (g: BufferGeometry) => {
+    if (!g.getAttribute('aBark')) g.setAttribute('aBark', g.getAttribute('position'));
+  };
+
   for (const [geometry, meshes] of buckets) {
     const name = baseName(meshes[0]);
     const material = materials.get(meshes[0].material as MeshStandardMaterial);
+    const isLeaf = material.name === 'leaf';
     const lit = !(material instanceof MeshBasicMaterial) && !material.transparent;
+    const low = lods.get(name) ?? lods.get(name.replace(/_[a-z]+$/, ''));
+
     if (meshes.length > 1) {
-      const low = lods.get(name) ?? lods.get(name.replace(/_[a-z]+$/, ''));
-      const field = new InstanceField(name, geometry, material, meshes.map((m) => m.matrixWorld.clone()), low?.geometry);
-      for (const mesh of [field.near, field.far]) {
-        if (!mesh) continue;
-        mesh.castShadow = lit && mesh === field.near && !name.startsWith('annexware'); // 殿内陈设本就在穹顶阴影里
+      const [lod = Infinity, cull = Infinity, card = Infinity] = RANGES[name] ?? [];
+      const isAnnexWare = name.startsWith('annexware');
+      const hasLodSwitch = Boolean(low && lod < Infinity);
+      const hasCardSwitch = card < Infinity;
+
+      if (!isAnnexWare && (hasLodSwitch || hasCardSwitch)) {
+        if (isLeaf) {
+          ensureBarkAttr(geometry);
+          if (low) ensureBarkAttr(low.geometry);
+        }
+        const field = new InstanceField(name, geometry, material, meshes.map((m) => m.matrixWorld.clone()), low?.geometry);
+        const order = isLeaf ? 10 : (material.name === 'gold' || material.name === 'porcelain') ? 2 : 1;
+        for (const mesh of [field.near, field.far]) {
+          if (!mesh) continue;
+          mesh.castShadow = lit && mesh === field.near && !isAnnexWare;
+          mesh.receiveShadow = lit;
+          mesh.renderOrder = order;
+          root.add(mesh);
+        }
+        fields.push(field);
+        continue;
+      }
+
+      const groupKey = material.uuid;
+      let group = mergedByKey.get(groupKey);
+      if (!group) {
+        group = { primaryName: name, material, lit, fullParts: [], lowParts: [], hasLow: false };
+        mergedByKey.set(groupKey, group);
+      }
+      const castShadow = lit && !isAnnexWare && !name.startsWith('gateway');
+      for (const m of meshes) {
+        const mw = m.matrixWorld.clone();
+        if (isAnnexWare && low && lod < Infinity) {
+          group.fullParts.push({ geometry, matrix: mw, minDist: 0, maxDist: lod, castShadow, tintLeaf: false });
+          group.fullParts.push({ geometry: low.geometry, matrix: mw, minDist: lod, maxDist: cull, castShadow: false, tintLeaf: false });
+          group.lowParts.push({ geometry: low.geometry, matrix: mw, minDist: 0, maxDist: cull, castShadow: false, tintLeaf: false });
+          group.hasLow = true;
+        } else {
+          group.fullParts.push({ geometry, matrix: mw, maxDist: cull, castShadow, tintLeaf: isLeaf });
+          group.lowParts.push({ geometry: low ? low.geometry : geometry, matrix: mw, maxDist: cull, castShadow, tintLeaf: isLeaf });
+          if (low) group.hasLow = true;
+        }
+      }
+    } else {
+      if (keepFloorSeparate && name.endsWith('_stone')) {
+        const mesh = place(meshes[0], material);
+        quantizeAttributes(mesh.geometry);
+        mesh.castShadow = false;
         mesh.receiveShadow = lit;
         root.add(mesh);
+        continue;
       }
-      fields.push(field);
-    } else {
-      const mesh = place(meshes[0], material);
-      const low = lods.get(name);
-      if (low) simpler.push([mesh, mesh.geometry, low.geometry]);
-      mesh.castShadow = lit;
-      mesh.receiveShadow = lit;
-      root.add(mesh);
+
+      const groupKey = material.uuid;
+      let group = mergedByKey.get(groupKey);
+      if (!group) {
+        group = { primaryName: meshes[0].name, material, lit, fullParts: [], lowParts: [], hasLow: false };
+        mergedByKey.set(groupKey, group);
+      }
+      if (name.startsWith('lookout_') || name.startsWith('timechamber_') || name.startsWith('sanctuary_') || name.startsWith('deck_')) {
+        group.primaryName = meshes[0].name;
+      }
+      const mw = meshes[0].matrixWorld.clone();
+      const castShadow = lit && !name.startsWith('gateway');
+      group.fullParts.push({ geometry, matrix: mw, maxDist: Infinity, castShadow, tintLeaf: false });
+      group.lowParts.push({ geometry: low ? low.geometry : geometry, matrix: mw, maxDist: Infinity, castShadow, tintLeaf: false });
+      if (low) group.hasLow = true;
     }
   }
+
+  for (const group of mergedByKey.values()) {
+    const isLeaf = group.material.name === 'leaf';
+    const fullSet = buildClusterSet(group.fullParts, cellSize, isLeaf);
+    const lowSet = group.hasLow ? buildClusterSet(group.lowParts, cellSize * 1.5, isLeaf) : null;
+    const mesh = new ClusteredMesh(group.primaryName, fullSet, group.material, lowSet);
+    mesh.castShadow = group.lit && group.fullParts.some((p) => p.castShadow);
+    mesh.receiveShadow = group.lit;
+    if (!group.material.transparent) {
+      mesh.renderOrder = isLeaf ? 10 : (group.material.name === 'gold' || group.material.name === 'porcelain') ? 2 : 1;
+    }
+    clustered.push(mesh);
+    root.add(mesh);
+  }
+
   const whole = lods.get('lookout');
   const far = whole ? place(whole, materials.get(whole.material as MeshStandardMaterial)) : null;
+  if (far) quantizeAttributes(far.geometry);
+
   for (const o of far ? [root, far] : [root]) {
     o.traverse((c) => { c.updateMatrix(); c.matrixAutoUpdate = false; });
     o.updateMatrixWorld(true);
-    o.matrixWorldAutoUpdate = false; // 静态内容不再逐帧重算矩阵
+    o.matrixWorldAutoUpdate = false;
   }
-  const simplify = (on: boolean) => { for (const [mesh, full, low] of simpler) mesh.geometry = on ? low : full; };
-  return { root, far, fields, simplify, collider, anchors };
+  const simplify = (on: boolean) => { for (const m of clustered) m.setSimplified(on); };
+  return { root, far, fields, clustered, simplify, collider, anchors };
 }
 
 function place(mesh: Mesh, material: Material) {

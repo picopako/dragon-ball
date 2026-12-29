@@ -1,17 +1,22 @@
-import { CylinderGeometry, Group, Matrix4, Mesh, MeshLambertMaterial, Ray, Scene, Sphere, Vector3, type Material, type WebGLRenderer } from 'three';
+import {
+  CylinderGeometry, Group, Matrix4, Mesh, MeshLambertMaterial, PerspectiveCamera, Ray, Scene, Sphere, Vector3,
+  type Camera, type Material, type WebGLRenderer,
+} from 'three';
 import type { Capsule } from 'three/addons/math/Capsule.js';
 import type { Octree } from 'three/addons/math/Octree.js';
 import { CLOUD_Y, DECK_Y, LOOKOUT_Y, VOID_ORIGIN } from '../core/config';
+import { FrustumSet } from '../core/cull';
 import { clamp } from '../core/math';
 import type { Tier } from '../core/quality';
 import { Actor } from './actor';
 import { buildStage, duplicate, type Anchor, type Materials, type ModelName, type Stage } from './assets';
 import { Clouds } from './clouds';
+import { buildClusterSet, ClusteredMesh } from './clusters';
 import { Impostors } from './impostors';
-import type { Sky } from './sky';
-import type { BakedLight } from './light';
-import { lightSpill } from './spill';
 import type { Casters } from './instances';
+import type { BakedLight } from './light';
+import type { Sky } from './sky';
+import { lightSpill } from './spill';
 import type { CloudMaps } from './textures';
 
 export type Region = 'ground' | 'tower' | 'lookout' | 'void';
@@ -26,11 +31,11 @@ export interface View {
 /** 时间屋的主光从左前方斜照殿门，把立面和拱洞的层次拉开。 */
 const VOID_SUN = new Vector3(-0.62, 0.62, 0.48).normalize();
 
-/** 移动超过 1 米或转动超过约 6° 才重新筛选实例；裁剪锥的余量大于这个角度。 */
+/** 移动超过 1 米或转动超过约 6° 才重新筛选动态实例（与 InstanceField 的保守余量匹配，省去每帧上传实例矩阵）。 */
 const MOVE = 1;
 const TURN = Math.cos(0.1);
 
-/** 组合所有场景、角色与碰撞体，并负责按区域裁剪可见内容。 */
+/** 组合所有场景、角色与碰撞体，并负责按区域与粗粒度空间宏块裁剪可见内容。 */
 export class World {
   readonly anchors: Record<string, Anchor>;
   readonly clouds: Clouds;
@@ -40,22 +45,28 @@ export class World {
   region: Region = 'lookout';
   private readonly outdoors = new Group();
   private readonly stages: Record<'lookout' | 'tower' | 'sanctuary' | 'timechamber', Stage>;
+  private readonly mirrorClusters: ClusteredMesh[] = [];
+  private mirrorGroup: Group | null = null;
   private readonly colliders: Octree[];
   private readonly interiors: Vector3[];
   private readonly ray = new Ray();
   private readonly down = new Vector3(0, -1, 0);
-  private readonly seen: View = { position: new Vector3(), forward: new Vector3(), halfAngle: 0 };
+  private readonly seen: View = { position: new Vector3(Infinity, 0, 0), forward: new Vector3(), halfAngle: 0 };
   private seenReach = 0;
+  private readonly renderFrustum = new FrustumSet();
+  private readonly viewFrustum = new FrustumSet();
+  private readonly viewCamera = new PerspectiveCamera(90, 1, 0.1, 6000);
+  private readonly lookTarget = new Vector3();
   /** 圣地远景树的贴片，所有树种合成一次绘制。 */
   private readonly cards: Impostors;
   private shadowDirty = true;
 
-  constructor(private readonly scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, private readonly materials: Materials, private readonly tier: Tier, maps: CloudMaps, renderer: WebGLRenderer, mirrored: boolean, private readonly light: BakedLight) {
+  constructor(private readonly scene: Scene, private readonly sky: Sky, models: Record<ModelName, Group>, private readonly materials: Materials, private readonly tier: Tier, maps: CloudMaps, private readonly renderer: WebGLRenderer, mirrored: boolean, private readonly light: BakedLight) {
     this.stages = {
-      lookout: buildStage(models.lookout, new Vector3(0, LOOKOUT_Y, 0), materials),
-      tower: buildStage(models.tower, new Vector3(), materials),
-      sanctuary: buildStage(models.sanctuary, new Vector3(), materials),
-      timechamber: buildStage(models.timechamber, VOID_ORIGIN, materials),
+      lookout: buildStage(models.lookout, new Vector3(0, LOOKOUT_Y, 0), materials, 32),
+      tower: buildStage(models.tower, new Vector3(), materials, 48),
+      sanctuary: buildStage(models.sanctuary, new Vector3(), materials, 120),
+      timechamber: buildStage(models.timechamber, VOID_ORIGIN, materials, 32, true),
     };
     const { lookout, tower, sanctuary, timechamber } = this.stages;
     lookout.simplify(!tier.surface);
@@ -81,19 +92,22 @@ export class World {
     this.outdoors.add(lightSpill(a.portal));
     timechamber.root.add(lightSpill(a.void_portal));
     timechamber.root.visible = false;
-    // 前景拱门正挡在主光来路上，投影会盖住半个画面（概念图 05 的地面是亮的）
-    timechamber.root.traverse((o) => { if (o.name.startsWith('gateway')) o.castShadow = false; });
     if (mirrored) this.mirror(timechamber.root);
+    if (this.mirrorGroup) this.mirrorGroup.visible = tier.surface > 0;
     this.interiors = [
       a.palace_hall.position.clone().setY(a.palace_hall.position.y + 5),
       a.chamber_lamp.position, a.annex_0.position, a.annex_1.position,
       new Vector3(0, DECK_Y + 4.6, 0),
     ];
+
+    this.setRegion('lookout', true);
+    this.scene.onBeforeRender = (_r, _s, camera) => this.prepareRender(camera);
   }
 
-  /** 时间屋的抛光地面：把建筑沿地面镜像一份放在半透明大理石之下，省去反射 pass。 */
+  /** 时间屋的抛光地面：把建筑沿地面镜像一份放在半透明大理石之下，同样做成粗粒度宏块网格。 */
   private mirror(root: Group) {
     const flipped = new Group();
+    const flipMat = new Matrix4().makeScale(1, -1, 1);
     for (const o of [...root.children] as Mesh[]) {
       if (o.name === 'spill') continue;
       if (o.name.endsWith('_stone')) {
@@ -104,14 +118,18 @@ export class World {
         o.castShadow = false;
         continue;
       }
-      const copy = new Mesh(o.geometry, o.material);
-      copy.applyMatrix4(new Matrix4().makeScale(1, -1, 1).multiply(o.matrixWorld));
+      const flippedGeo = flipWinding(o.geometry, flipMat.clone().multiply(o.matrixWorld));
+      const mat = o.material as Material;
+      const set = buildClusterSet([{ geometry: flippedGeo, matrix: new Matrix4(), castShadow: false }], 32, mat.name === 'leaf');
+      const copy = new ClusteredMesh(`${o.name}_mirror`, set, mat);
+      copy.castShadow = copy.receiveShadow = false;
+      this.mirrorClusters.push(copy);
       flipped.add(copy);
     }
     root.add(flipped);
     flipped.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; });
     flipped.updateMatrixWorld(true);
-    // 镜像物不受父级矩阵影响：根节点矩阵为单位阵
+    this.mirrorGroup = flipped;
   }
 
   /** 如意棒：从卡林塔顶直通天神殿底座。 */
@@ -136,13 +154,14 @@ export class World {
     this.sky.restyle(this.tier.shadow, this.tier.ibl);
     this.materials.restyle(this.scene);
     this.stages.lookout.simplify(!this.tier.surface);
+    if (this.mirrorGroup) this.mirrorGroup.visible = this.tier.surface > 0;
     this.sky.shoot(this.cards);
     this.setRegion(this.region, true);
   }
 
-  /** 阴影贴图占用的显存。 */
+  /** 阴影贴图占用的显存（含跨区域缓存的阴影贴图）。 */
   get shadowBytes() {
-    return this.tier.shadow ** 2 * 4;
+    return this.tier.shadow ? this.sky.cachedShadowTargets * this.tier.shadow ** 2 * 4 : 0;
   }
 
   /** 烘焙间接光占用的显存。 */
@@ -153,7 +172,6 @@ export class World {
   setRegion(region: Region, force = false) {
     if (region === this.region && !force) return;
     this.region = region;
-    this.shadowDirty = true;
     this.light.enter(region);
     const inVoid = region === 'void';
     this.outdoors.visible = !inVoid;
@@ -162,11 +180,13 @@ export class World {
     else if (region === 'lookout') this.sky.focusShadow(new Vector3(0, LOOKOUT_Y + 4, 0), 68);
     else if (region === 'tower') this.sky.focusShadow(new Vector3(0, DECK_Y + 4, 0), 22);
     else this.sky.focusShadow(new Vector3(4, 4, 66), 58);
+
+    const hit = this.sky.useCachedShadow(region, force);
+    this.shadowDirty = !hit;
   }
 
   /** 户外按高度划分区域。 */
   private regionAt(y: number): Region {
-    // 边界留 6 米回差，避免悬停时反复重绘阴影
     const top = CLOUD_Y + (this.region === 'lookout' ? -6 : 0), mid = 170 + (this.region === 'ground' ? 6 : 0);
     return y > top ? 'lookout' : y > mid ? 'tower' : 'ground';
   }
@@ -223,7 +243,6 @@ export class World {
     const cloud = inVoid ? 0 : Clouds.density(camera.y);
     if (!inVoid) this.clouds.update(time, camera, this.region === 'lookout');
 
-    // 云海把世界分成上下两半：在白雾最浓时切换，另一半不提交绘制
     const above = this.region === 'lookout';
     const { lookout, tower, sanctuary } = this.stages;
     lookout.root.visible = above;
@@ -250,13 +269,27 @@ export class World {
     return cloud;
   }
 
-  /** 重新筛选可见实例。阴影需要重绘的那一帧另外放出投影范围内的全部实例，下一帧恢复裁剪。 */
+  private frustumFromView(view: View): FrustumSet {
+    const fov = Math.min(155, (Math.max(0.3, view.halfAngle) * 360) / Math.PI);
+    this.viewCamera.fov = fov;
+    this.viewCamera.aspect = 1;
+    this.viewCamera.near = 0.1;
+    this.viewCamera.far = 6000;
+    this.viewCamera.updateProjectionMatrix();
+    this.viewCamera.position.copy(view.position);
+    this.lookTarget.copy(view.position).add(view.forward);
+    this.viewCamera.lookAt(this.lookTarget);
+    this.viewCamera.updateMatrixWorld();
+    return this.viewFrustum.setFromCamera(this.viewCamera);
+  }
+
+  /** 动态实例受 MOVE / TURN 回差保护，不每帧重传矩阵缓冲；静态阴影首次烘焙后跨区域往返直接复用缓存。 */
   private cull(view: View) {
     const { seen, tier } = this;
     const stages = Object.values(this.stages).filter((s) => s.root.visible);
     if (this.shadowDirty) {
       this.shadowDirty = false;
-      this.select(stages, view, this.sky.casters);
+      this.select(stages, this.frustumFromView(view), this.sky.casters);
       this.sky.redrawShadow();
       this.seenReach = 0;
       return;
@@ -267,12 +300,46 @@ export class World {
     seen.forward.copy(view.forward);
     seen.halfAngle = view.halfAngle;
     this.seenReach = tier.reach;
-    this.select(stages, view, null);
+    this.select(stages, this.frustumFromView(view), null);
   }
 
-  private select(stages: Stage[], { position, forward, halfAngle }: View, casters: Casters | null) {
+  /** 静态粗粒度宏块无显存上传开销，全场景仅几十个宏块，每帧一次用单眼/双眼并集视锥筛选并合并连续绘制段。 */
+  private prepareRender(camera: Camera) {
+    const frustum = this.renderFrustum.setFromCamera(camera);
+    const reach = this.tier.reach;
+    const keepForShadow = this.renderer.shadowMap.needsUpdate;
+    const stages = Object.values(this.stages).filter((s) => s.root.visible);
+
+    for (const s of stages) {
+      for (const m of s.clustered) m.cullCamera(frustum, reach, keepForShadow);
+    }
+    if (this.region === 'void' && this.mirrorGroup?.visible) {
+      for (const m of this.mirrorClusters) m.cullCamera(frustum, reach, false);
+    }
+  }
+
+  private select(stages: Stage[], frustum: FrustumSet, casters: Casters | null) {
     this.cards.begin();
-    for (const s of stages) for (const f of s.fields) f.update(position, forward, halfAngle, this.tier.reach, casters);
+    for (const s of stages) {
+      for (const f of s.fields) f.update(frustum, this.tier.reach, casters);
+    }
     this.cards.commit();
   }
+}
+
+function flipWinding(source: Mesh['geometry'], matrix: Matrix4) {
+  const g = source.clone();
+  g.applyMatrix4(matrix);
+  const idx = g.index;
+  if (idx) {
+    const arr = idx.array.slice();
+    for (let i = 0; i < arr.length; i += 3) {
+      const t = arr[i + 1];
+      arr[i + 1] = arr[i + 2];
+      arr[i + 2] = t;
+    }
+    g.setIndex(idx.clone());
+    (g.index!.array as Uint16Array | Uint32Array).set(arr);
+  }
+  return g;
 }

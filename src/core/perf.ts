@@ -12,12 +12,12 @@ export interface PerfReport {
   cost: number; costP50: number; costP95: number;
   /** 25 分位：后台负载只会让帧变慢，较快的帧更接近真实成本。只用于归因，不用于判定达标。 */
   costP25: number;
-  /** calls / triangles 取统计窗口内的最大值。 */
-  logic: number; cpu: number; gpu: number | null; calls: number; triangles: number;
+  /** calls / segments / triangles 取统计窗口内的最大值。 */
+  logic: number; cpu: number; gpu: number | null; calls: number; segments: number; triangles: number;
   textures: number; slow: number;
 }
 
-/** 帧时间、CPU / GPU 耗时、draw call 与三角面统计。GPU 计时依赖浏览器扩展，不支持时为 null。 */
+/** 帧时间、CPU / GPU 耗时、draw call、实际提交段数与三角面统计。GPU 计时依赖浏览器扩展，不支持时为 null。 */
 export class Perf {
   private readonly frames: number[] = [];
   private readonly logics: number[] = [];
@@ -25,6 +25,7 @@ export class Perf {
   private readonly gpus: number[] = [];
   private readonly costs: number[] = [];
   private readonly calls: number[] = [];
+  private readonly segments: number[] = [];
   private readonly triangles: number[] = [];
   private readonly pixel = new Uint8Array(4);
   /** 每帧等 GPU 完成再计时，只用于 benchmark；正常运行会拖慢流水线。 */
@@ -77,7 +78,7 @@ export class Perf {
   }
 
   reset() {
-    this.costs.length = this.calls.length = this.triangles.length = 0;
+    this.costs.length = this.calls.length = this.segments.length = this.triangles.length = 0;
     this.frames.length = this.logics.length = this.cpus.length = this.gpus.length = 0;
     this.last = 0;
   }
@@ -103,10 +104,12 @@ export class Perf {
   }
 
   end() {
+    const infoRender = this.renderer.info.render as { calls: number; segments?: number; triangles: number };
     this.push(this.logics, this.logic);
     this.push(this.cpus, performance.now() - this.begun);
-    this.push(this.calls, this.renderer.info.render.calls);
-    this.push(this.triangles, this.renderer.info.render.triangles);
+    this.push(this.calls, infoRender.calls);
+    this.push(this.segments, infoRender.segments ?? infoRender.calls);
+    this.push(this.triangles, infoRender.triangles);
     if (this.sync) {
       const { gl } = this;
       if (this.target) this.renderer.readRenderTargetPixels(this.target, 0, 0, 1, 1, this.pixel);
@@ -138,7 +141,7 @@ export class Perf {
     return {
       fps: ms ? 1000 / ms : 0, ms, p95: p95(this.frames), cost: mean(this.costs), costP50: at(this.costs, 0.5), costP95: p95(this.costs), costP25: at(this.costs, 0.25),
       logic: mean(this.logics), cpu: mean(this.cpus), gpu: this.gpus.length ? mean(this.gpus) : null,
-      calls: Math.max(0, ...this.calls), triangles: Math.max(0, ...this.triangles), textures: memory.textures,
+      calls: Math.max(0, ...this.calls), segments: Math.max(0, ...this.segments), triangles: Math.max(0, ...this.triangles), textures: memory.textures,
       slow: this.frames.filter((v) => v >= 50).length,
     };
   }
@@ -152,7 +155,7 @@ export class Perf {
       this.summary,
       `CPU ${r.cpu.toFixed(2)} ms（逻辑 ${r.logic.toFixed(2)}）${over(r.cpu, BUDGET.cpuMs)}`,
       `GPU ${r.gpu === null ? '—' : `${r.gpu.toFixed(2)} ms${over(r.gpu, BUDGET.gpuMs)}`}`,
-      `draw calls ${r.calls} / ${BUDGET.calls}${over(r.calls, BUDGET.calls)}`,
+      `draw calls ${r.calls}（${r.segments} 段） / ${BUDGET.calls}${over(r.calls, BUDGET.calls)}`,
       `triangles ${(r.triangles / 1000).toFixed(0)}k / ${BUDGET.triangles / 1000}k${over(r.triangles, BUDGET.triangles)}`,
       tail,
     ].join('\n');
