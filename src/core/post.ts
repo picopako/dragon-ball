@@ -12,7 +12,7 @@ export const EXPOSURE = 0.86;
  * High 档唯一的全屏 pass，一次绘制完成五件事：
  *  - 泛光：场景缩到 1/4 边长后生成 mipmap，各级就是逐级模糊，直接取几级相加，不需要模糊 pass
  *    （整屏生成 mipmap 在双眼分辨率下要 2 ms，先缩小几乎免费）；
- *  - 墨线：对深度缓冲求二阶差分，只在轮廓与折角处出线，平面上恒为零（对应概念图的动画描边）；
+ *  - 墨线：对深度缓冲求二阶差分，只在轮廓与折角处出线，平面上恒为零（天空与 420 m 外像素零损耗早退，省去 4 次深度采样）；
  *  - 抗锯齿（FXAA）：多重采样的离屏目标在双眼分辨率下要多花近 5 ms；
  *  - 色调映射与极轻的暗角。
  */
@@ -28,10 +28,11 @@ export class Post {
     const depthTexture = ink ? new DepthTexture(1, 1, UnsignedIntType) : null;
     this.target = new WebGLRenderTarget(1, 1, {
       samples, ...(depthTexture && { depthTexture }), format: RGBFormat, type: UnsignedInt101111Type, // 每像素 4 字节的 HDR，带宽与普通颜色相同
+      stencilBuffer: false,
       minFilter: LinearFilter, magFilter: LinearFilter,
     });
     this.small = bloom ? new WebGLRenderTarget(1, 1, {
-      depthBuffer: false, format: RGBFormat, type: UnsignedInt101111Type,
+      depthBuffer: false, stencilBuffer: false, format: RGBFormat, type: UnsignedInt101111Type,
       generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter,
     }) : null;
     this.material = new ShaderMaterial({
@@ -77,15 +78,18 @@ export class Post {
           vec3 col = smoothed();
           #ifdef INK
           float c = inv(vec2(0.0)), z = 1.0 / c;
-          float w = clamp(26.0 / z, 0.75, 1.35);
-          float e = inv(vec2(w, 0.0)), f = inv(vec2(-w, 0.0)), g = inv(vec2(0.0, w)), h = inv(vec2(0.0, -w));
-          float a = e + f - 2.0 * c, b = g + h - 2.0 * c;
-          // 只取负值：线画在前景物体的边缘内侧，不会在后方物体上再描一道
-          float edge = max(max(-a, -b), 0.35 * max(a, b)) / c;
-          float ink = smoothstep(0.006, 0.05, edge) * uInk * (1.0 - smoothstep(170.0, 420.0, z));
-          // 云带把深度写成 0 当作标记：半透明的云后面不该透出墨线
-          ink *= step(max(max(e, f), max(g, max(h, c))), 0.99 / uRange.x);
-          col = mix(col, col * vec3(0.30, 0.22, 0.20), ink * 0.72);
+          // 420 m 之外（天空、云海、远景）墨线衰减恒为 0，云带遮罩处（深度 0）也恒为 0：直接省去 4 次邻域深度读取
+          if (z < 420.0 && c <= 0.99 / uRange.x) {
+            float w = clamp(26.0 / z, 0.75, 1.35);
+            float e = inv(vec2(w, 0.0)), f = inv(vec2(-w, 0.0)), g = inv(vec2(0.0, w)), h = inv(vec2(0.0, -w));
+            float a = e + f - 2.0 * c, b = g + h - 2.0 * c;
+            // 只取负值：线画在前景物体的边缘内侧，不会在后方物体上再描一道
+            float edge = max(max(-a, -b), 0.35 * max(a, b)) / c;
+            float ink = smoothstep(0.006, 0.05, edge) * uInk * (1.0 - smoothstep(170.0, 420.0, z));
+            // 云带把深度写成 0 当作标记：半透明的云后面不该透出墨线
+            ink *= step(max(max(e, f), max(g, h)), 0.99 / uRange.x);
+            col = mix(col, col * vec3(0.30, 0.22, 0.20), ink * 0.72);
+          }
           #endif
           #ifdef BLOOM
           // 近层取四点；远层本身已足够模糊，各取一点（双眼 740 万像素，每次采样都算钱）

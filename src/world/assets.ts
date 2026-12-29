@@ -76,9 +76,14 @@ const DETAIL_NEAR = 4, DETAIL_FAR = 14;
 const SHEEN = ShaderChunk.lights_lambert_pars_fragment.replace(
   'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
   `reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
-  vec3 halfway = normalize( directLight.direction + geometryViewDir );
-  float facing = 1.0 - saturate( dot( geometryViewDir, halfway ) );
-  reflectedLight.directDiffuse += irradiance * pow( saturate( dot( geometryNormal, halfway ) ), uSheen.y ) * uSheen.x * ( 0.35 + 0.65 * facing * facing );`,
+  if ( dot( irradiance, irradiance ) > 0.0 ) {
+    vec3 halfway = normalize( directLight.direction + geometryViewDir );
+    float nh = dot( geometryNormal, halfway );
+    if ( nh > 0.0 ) {
+      float facing = 1.0 - saturate( dot( geometryViewDir, halfway ) );
+      reflectedLight.directDiffuse += irradiance * pow( nh, uSheen.y ) * uSheen.x * ( 0.35 + 0.65 * facing * facing );
+    }
+  }`,
 );
 
 /**
@@ -154,10 +159,19 @@ export class Materials {
     const t = (this.textures.surfaces as Partial<Record<string, Surface>>)[name];
     if (name === 'leaf') return this.leaf(t!.map);
     if (name === 'gold') {
-      return new MeshStandardMaterial({
+      const gold = new MeshStandardMaterial({
         color: '#eebd62', vertexColors: true, roughness: 0.9, metalness: 1, envMap: this.environment, envMapIntensity: 1.15,
-        ...(surface ? { map: t!.map, normalMap: t!.normalMap, roughnessMap: t!.ormMap, metalnessMap: t!.ormMap } : { roughness: 0.4, metalness: 0.75 }),
+        ...(surface ? { map: t!.map, normalMap: t!.normalMap, roughnessMap: t!.ormMap } : { roughness: 0.4, metalness: 0.75 }),
       });
+      if (surface) {
+        gold.onBeforeCompile = (shader) => {
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <metalnessmap_fragment>',
+            'float metalnessFactor = metalness * texelRoughness.b;',
+          );
+        };
+      }
+      return gold;
     }
     if (name === 'porcelain') {
       if (!surface) return new MeshLambertMaterial({ vertexColors: true, map: t!.map });
@@ -201,9 +215,13 @@ export class Materials {
         .replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
           #ifdef FINE
             vec2 fineUv = vMapUv * uFineLook.x;
+            vec2 fineDx = dFdx(fineUv), fineDy = dFdy(fineUv);
             float fineFade = 1.0 - smoothstep(${DETAIL_NEAR}.0, ${DETAIL_FAR}.0, length(vViewPosition));
-            vec3 fine = (vec3(texture2D(uFine, fineUv).rg, texture2D(uTone, fineUv).r) - 0.5) * fineFade;
-            diffuseColor.rgb *= 1.0 + 2.0 * fine.b * uFineLook.y;
+            vec3 fine = vec3(0.0);
+            if (fineFade > 0.0) {
+              fine = (vec3(textureGrad(uFine, fineUv, fineDx, fineDy).rg, textureGrad(uTone, fineUv, fineDx, fineDy).r) - 0.5) * fineFade;
+              diffuseColor.rgb *= 1.0 + 2.0 * fine.b * uFineLook.y;
+            }
           #endif`)
         .replace('#include <normal_fragment_maps>', ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', /* glsl */ `mapN.xy *= normalScale;
           #ifdef FINE
@@ -236,14 +254,21 @@ export class Materials {
         .replace('#include <map_fragment>', /* glsl */ `
           float away = 0.0, rough = 0.5;
           #ifdef USE_MAP
+            vec2 broadDx = dFdx(vMapUv * 0.043), broadDy = dFdy(vMapUv * 0.043);
             away = smoothstep(10.0, 65.0, length(vViewPosition)) * step(vGround.y, ${GROUND_TOP}.0);
             vec3 blade = texture2D(map, vMapUv).rgb;
-            float broad = texture2D(map, vMapUv * 0.043).g / uPlain.g;
             rough = clamp(0.5 + (blade.g / uPlain.g - 1.0) * 0.6, 0.0, 1.0);
-            diffuseColor.rgb *= mix(blade, uPlain * mix(1.0, broad, 0.3), away);
+            if (away > 0.0) {
+              float broad = textureGrad(map, vMapUv * 0.043, broadDx, broadDy).g / uPlain.g;
+              diffuseColor.rgb *= mix(blade, uPlain * mix(1.0, broad, 0.3), away);
+            } else {
+              diffuseColor.rgb *= blade;
+            }
           #endif`)
         .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.34, 0.17) * (0.8 + 0.4 * rough), trail(vGround, rough) * 0.9 * step(vGround.y, ${GROUND_TOP}.0));`)
+          if (vGround.y <= ${GROUND_TOP}.0) {
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.34, 0.17) * (0.8 + 0.4 * rough), trail(vGround, rough) * 0.9);
+          }`)
         .replace('#include <normal_fragment_maps>', ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (1.0 - away);'));
     };
     return m;
@@ -268,7 +293,7 @@ export class Materials {
         .replace('#include <common>', '#include <common>\nvarying vec3 vBark;\nuniform sampler2D uFine, uTone;')
         .replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
           vec2 barkUv = vec2((vBark.x + vBark.z) * 1.7, vBark.y * 0.45), barkX = dFdx(barkUv), barkY = dFdy(barkUv);
-          if (all(greaterThan(vMapUv, vec2(0.42, 0.04))) && all(lessThan(vMapUv, vec2(0.46, 0.12)))) {
+          if (dot(vViewPosition, vViewPosition) < 625.0 && all(greaterThan(vMapUv, vec2(0.42, 0.04))) && all(lessThan(vMapUv, vec2(0.46, 0.12)))) {
             float bark = 3.2 * (textureGrad(uTone, barkUv, barkX, barkY).r - 0.5) + 1.1 * (textureGrad(uFine, barkUv, barkX, barkY).r - 0.5);
             diffuseColor.rgb *= max(0.3, 1.0 + bark * (1.0 - smoothstep(8.0, 25.0, length(vViewPosition))));
           }`);
