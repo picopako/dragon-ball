@@ -3,6 +3,7 @@ export async function fetchPacked(path: string) {
   const response = await fetch(`${import.meta.env.BASE_URL}${path}`);
   if (!response.ok) throw new Error(`${path} 下载失败：${response.status}`);
   const data = await response.arrayBuffer();
-  if (new Uint16Array(data, 0, 1)[0] !== 0x8b1f) return data;
+  const [a, b] = new Uint8Array(data);
+  if (a !== 0x1f || b !== 0x8b) return data;
   return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }

@@ -37,7 +37,7 @@ if (isMainThread) {
   const sized = await Promise.all(files.map(async (f) => [f, (await stat(RAW + f)).size]));
   const queue = sized.sort((a, b) => b[1] - a[1]).map(([f]) => f), done = [];
   await mkdir(OUT, { recursive: true });
-  await Promise.all(Array.from({ length: Math.min(4, availableParallelism() - 2, queue.length) }, async () => {
+  await Promise.all(Array.from({ length: Math.min(4, Math.max(1, availableParallelism() - 2), queue.length) }, async () => {
     for (let file; (file = queue.shift());) {
       const result = await new Promise((resolve, reject) => {
         new Worker(new URL(import.meta.url), { workerData: file, stdout: true }).once('message', resolve).once('error', reject);
