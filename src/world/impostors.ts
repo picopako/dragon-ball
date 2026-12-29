@@ -1,6 +1,6 @@
 import {
-  Color, DataTexture, Float32BufferAttribute, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, LinearMipmapLinearFilter,
-  Mesh, MeshBasicMaterial, OrthographicCamera, RGBAFormat, Scene, DataUtils, UnsignedShort4444Type, WebGLRenderTarget,
+  Color, DataTexture, DataUtils, Float32BufferAttribute, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, LinearMipmapLinearFilter,
+  Mesh, MeshBasicMaterial, OrthographicCamera, RGBAFormat, Scene, UnsignedShort4444Type, WebGLRenderTarget,
   type BufferGeometry, type Light, type Material, type Texture, type WebGLRenderer,
 } from 'three';
 import { TREE_TINT } from './foliage';
@@ -14,21 +14,39 @@ export interface Kind {
   material: Material;
 }
 
+function clipHalfPlane(poly: [number, number][], a: number, b: number, c: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length];
+    const dp = a * p[0] + b * p[1] - c, dq = a * q[0] + b * q[1] - c;
+    if (dp <= 0) out.push(p);
+    if ((dp < 0 && dq > 0) || (dp > 0 && dq < 0)) {
+      const t = dp / (dp - dq);
+      out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+    }
+  }
+  return out;
+}
+
 /**
- * 远景树贴片：启动时用真实模型和同一套光照拍成一张图集，之后所有树种合成一次 draw call，每棵两个三角形。
- * 图集用 16 位色（sqrt 编码加抖动），4 种 × 24 张连同 mipmap 约 2 MB。
+ * 远景树贴片：启动时用真实模型和同一套光照拍成一张图集，之后所有树种合成一次 draw call。
+ * 烘焙后自动扫描图集非透明像素的紧致凸八边形包络，裁掉卡片四角空白像素，零画质损失省去无效填充。
  */
 export class Impostors {
   readonly mesh: Mesh<InstancedBufferGeometry, MeshBasicMaterial>;
   private readonly trees: InstancedBufferAttribute;
   private readonly rows: InstancedBufferAttribute;
+  private readonly posAttr: Float32BufferAttribute;
+  private readonly uvAttr: Float32BufferAttribute;
   private count = 0;
 
   constructor(private readonly renderer: WebGLRenderer, private readonly kinds: readonly Kind[], capacity: number, coverage: boolean) {
     const g = new InstancedBufferGeometry();
-    g.setAttribute('position', new Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
-    g.setAttribute('uv', new Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
-    g.setIndex([0, 1, 2, 0, 2, 3]);
+    const initPos = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0, -1, 1, 0, -1, 1, 0, -1, 1, 0, -1, 1, 0];
+    const initUv = [0, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1];
+    g.setAttribute('position', this.posAttr = new Float32BufferAttribute(initPos, 3));
+    g.setAttribute('uv', this.uvAttr = new Float32BufferAttribute(initUv, 2));
+    g.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7]);
     g.setAttribute('aTree', this.trees = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4));
     g.setAttribute('aRow', this.rows = new InstancedBufferAttribute(new Float32Array(capacity), 1));
     const size = [CELL * TURNS, CELL * LIFTS.length * kinds.length] as const;
@@ -56,6 +74,7 @@ export class Impostors {
     this.mesh = new Mesh(g, material);
     this.mesh.name = 'impostor';
     this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 10;
     this.commit();
   }
 
@@ -63,7 +82,8 @@ export class Impostors {
   bake(lights: readonly Light[], environment: Texture | null, intensity: number) {
     const { renderer } = this, map = this.mesh.material.map as DataTexture;
     const { width, height } = map.image;
-    const target = new WebGLRenderTarget(width, height, { type: HalfFloatType, samples: 4 });
+    if (!width || !height) return;
+    const target = new WebGLRenderTarget(width, height, { type: HalfFloatType, samples: 4, stencilBuffer: false });
     const scene = new Scene(), camera = new OrthographicCamera(), back = new Color(), before = { alpha: renderer.getClearAlpha(), auto: renderer.autoClear, shadow: renderer.shadowMap.enabled, update: renderer.shadowMap.needsUpdate };
     renderer.getClearColor(back);
     scene.environment = environment;
@@ -105,17 +125,56 @@ export class Impostors {
     });
     const half = new Uint16Array(width * height * 4), out = map.image.data as unknown as Uint16Array;
     renderer.readRenderTargetPixels(target, 0, 0, width, height, half);
+
+    // 同步统计所有贴片子格中有效像素（alpha >= 2/15）的八向凸包络，留 3 纹素双线性滤波余量
+    let minX = 1, maxX = -1, minY = 1, maxY = -1;
+    let maxSum = -2, minSum = 2, maxDiff = -2, minDiff = 2;
+    let hasOpaque = false;
+
     for (let i = 0; i < width * height; i++) {
-      // 2×2 有序抖动：每通道只有 16 级，抖开后看不出色阶
       const x = i % width, y = (i / width) | 0, dither = ([0.125, 0.625, 0.875, 0.375][(x & 1) + (y & 1) * 2] ?? 0.5);
-      let packed = 0;
+      let packed = 0, alphaLevel = 0;
       for (let c = 0; c < 4; c++) {
         const v = Math.max(0, DataUtils.fromHalfFloat(half[i * 4 + c]));
         const level = c < 3 ? Math.floor(Math.sqrt(Math.min(1, v)) * 15 + dither) : Math.round(Math.min(1, v) * 15);
-        packed = (packed << 4) | Math.min(15, level);
+        const clamped = Math.min(15, level);
+        if (c === 3) alphaLevel = clamped;
+        packed = (packed << 4) | clamped;
       }
       out[i] = packed;
+      if (alphaLevel >= 2) {
+        hasOpaque = true;
+        const u = ((x % CELL) + 0.5) / CELL * 2 - 1;
+        const v = ((y % CELL) + 0.5) / CELL * 2 - 1;
+        if (u < minX) minX = u; if (u > maxX) maxX = u;
+        if (v < minY) minY = v; if (v > maxY) maxY = v;
+        if (u + v > maxSum) maxSum = u + v; if (u + v < minSum) minSum = u + v;
+        if (u - v > maxDiff) maxDiff = u - v; if (u - v < minDiff) minDiff = u - v;
+      }
     }
+
+    if (hasOpaque) {
+      const pad = (3 / CELL) * 2;
+      let poly: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      poly = clipHalfPlane(poly, 1, 0, Math.min(1, maxX + pad));
+      poly = clipHalfPlane(poly, -1, 0, Math.min(1, -minX + pad));
+      poly = clipHalfPlane(poly, 0, 1, Math.min(1, maxY + pad));
+      poly = clipHalfPlane(poly, 0, -1, Math.min(1, -minY + pad));
+      poly = clipHalfPlane(poly, 1, 1, maxSum + pad * Math.SQRT2);
+      poly = clipHalfPlane(poly, -1, -1, -minSum + pad * Math.SQRT2);
+      poly = clipHalfPlane(poly, 1, -1, maxDiff + pad * Math.SQRT2);
+      poly = clipHalfPlane(poly, -1, 1, -minDiff + pad * Math.SQRT2);
+      if (poly.length >= 3) {
+        while (poly.length < 8) poly.push(poly[poly.length - 1]);
+        for (let k = 0; k < 8; k++) {
+          const [px, py] = poly[k];
+          this.posAttr.setXYZ(k, px, py, 0);
+          this.uvAttr.setXY(k, px * 0.5 + 0.5, py * 0.5 + 0.5);
+        }
+        this.posAttr.needsUpdate = this.uvAttr.needsUpdate = true;
+      }
+    }
+
     map.needsUpdate = true;
     renderer.setRenderTarget(null);
     renderer.setClearColor(back, before.alpha);

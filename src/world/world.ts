@@ -372,6 +372,9 @@ export class World {
     if (this.region === 'void' && this.mirrorGroup?.visible) {
       for (const m of this.mirrorClusters) m.cullCamera(frustum, reach, EMPTY_DISKS, EMPTY_CYLINDERS, EMPTY_ROOMS, false);
     }
+    if (this.region !== 'void') {
+      this.clouds.cullRender(frustum);
+    }
   }
 
   private select(stages: Stage[], frustum: FrustumSet, casters: Casters | null) {
